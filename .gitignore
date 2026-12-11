@@ -6,3 +6,5 @@ logs/
 build/
 dist/
 self-check.txt
+downloads/
+.env

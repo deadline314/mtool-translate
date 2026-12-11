@@ -413,6 +413,20 @@ class Job:
 
     def _translate_mt(self, batch, res):
         cjk = self.cfg.tgt_lang[:2] in ("zh", "ja")
+        if len(batch) > 1:  # 先整批一次送；整批失敗才退回一句一句送，只丟掉有問題的那句（額度用完照常往上報）
+            masked = [mask(k, relevant_terms(self.glossary, [k])) for k in batch]
+            try:
+                outs = self._call(self.engine.translate_many, [m for m, _ in masked])
+            except (RequestError, TransientError):
+                outs = None
+            if outs is not None:
+                for k, (m, codes), t in zip(batch, masked, outs):
+                    err = placeholder_error(m, t)
+                    if err:
+                        res.failed[k] = err
+                    else:
+                        res.out[k] = unmask(strip_placeholder_spaces(t) if cjk else t, codes)
+                return
         for k in batch:
             if self.halt.is_set():
                 return
@@ -450,6 +464,10 @@ class Job:
                 if k not in res.out and k not in res.failed:
                     res.failed[k] = str(e)
         return res
+
+    def translate_texts(self, texts, context=()):
+        """不寫檔、直接翻一小批（給遊戲即時翻譯伺服器用）。context：[(原文, 譯文)…]。回傳 BatchResult。"""
+        return self._translate_batch(list(texts), list(context))
 
     def _context(self, seq, pos, result):
         """前面幾句的原文與（已完成的）譯文，受行數與字數上限限制。"""

@@ -3,6 +3,7 @@
 
     python build.py                       打包資料夾版（啟動快）並產生發行用 zip
     python build.py --onefile             打包成單一 exe（好傳送，但每次啟動要先解壓，比較慢）
+    python build.py --app center          打包「翻譯中心」：開啟就是遊戲翻譯中心，翻譯器是裡面的子視窗
     python build.py release               本機完整發行；目前版本已發行過就自動把修訂版號 +1（1.0.0 → 1.0.1）
     python build.py release --version 1.2.0
                                           指定版本：先把版本號改成 1.2.0 並 commit，再發行
@@ -23,6 +24,11 @@ import sys
 ROOT = os.path.dirname(os.path.abspath(__file__))
 NAME = "MTool翻譯器"
 ASSET_PREFIX = "MToolTranslator"  # Release 附件用英文檔名，避免 GitHub 改掉中文檔名
+# --app：打包哪個首頁 → (程式名稱, 入口, zip 檔名開頭)。release / publish 只發行 translator。
+APPS = {
+    "translator": (NAME, "app.py", ASSET_PREFIX),
+    "center": ("翻譯中心", "center.py", "TranslationCenter"),
+}
 ICON = os.path.join(ROOT, "assets", "app.ico")
 VERSION_FILE = os.path.join(ROOT, "translator", "__init__.py")
 VERSION_RE = re.compile(r'^__version__ = "([^"]+)"', re.M)
@@ -63,8 +69,8 @@ def write_version(version):
         f.write(VERSION_RE.sub(f'__version__ = "{version}"', text, count=1))
 
 
-def asset_path(version):
-    return os.path.join(DIST, f"{ASSET_PREFIX}-v{version}-windows.zip")
+def asset_path(version, prefix=ASSET_PREFIX):
+    return os.path.join(DIST, f"{prefix}-v{version}-windows.zip")
 
 
 # ---------------------------------------------------------------- 打包
@@ -76,25 +82,28 @@ def _remove(path):
         raise BuildError(f"無法刪除舊的打包結果（{path}），請先關閉正在執行的翻譯器再打包：{e}")
 
 
-def build(onefile=False, skip_tests=False):
+def build(onefile=False, skip_tests=False, app="translator"):
     """打包並驗證。資料夾版另外產生發行用 zip。回傳 zip 路徑（單一 exe 版回傳 exe 路徑）。"""
+    name, entry, prefix = APPS[app]
     version = read_version()
     run([sys.executable, "-m", "pip", "install", "--quiet", "--upgrade", "pyinstaller", "-r", "requirements.txt"])
     if not skip_tests:
         run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", "."])
 
-    target = os.path.join(DIST, NAME + (".exe" if onefile else ""))
+    target = os.path.join(DIST, name + (".exe" if onefile else ""))
     if os.path.exists(target):
         _remove(target)
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed",
            "--onefile" if onefile else "--onedir",
-           "--name", NAME, "--icon", ICON, "--add-data", f"{ICON}{os.pathsep}assets",
+           "--name", name, "--icon", ICON, "--add-data", f"{ICON}{os.pathsep}assets",
+           "--add-data", f"{os.path.join(ROOT, 'games', 'mtt_translate.js')}{os.pathsep}games",
+           "--collect-all", "opencc",  # 簡轉繁的字典檔與原生程式庫
            "--distpath", DIST, "--workpath", WORK, "--specpath", WORK]
     for m in EXCLUDES:
         cmd += ["--exclude-module", m]
-    run(cmd + [os.path.join(ROOT, "app.py")])
+    run(cmd + [os.path.join(ROOT, entry)])
 
-    exe = target if onefile else os.path.join(target, NAME + ".exe")
+    exe = target if onefile else os.path.join(target, name + ".exe")
     code = run([exe, "--self-check"], check=False)
     report = os.path.join(os.path.dirname(exe), "self-check.txt")
     with open(report, encoding="utf-8") as f:
@@ -107,9 +116,9 @@ def build(onefile=False, skip_tests=False):
         print(f"完成：{exe}（{os.path.getsize(exe) / 1e6:.1f} MB）")
         return exe
     for old in os.listdir(DIST):
-        if old.startswith(ASSET_PREFIX) and old.endswith(".zip"):
+        if old.startswith(prefix) and old.endswith(".zip"):
             _remove(os.path.join(DIST, old))
-    zip_path = shutil.make_archive(asset_path(version)[:-4], "zip", DIST, NAME)
+    zip_path = shutil.make_archive(asset_path(version, prefix)[:-4], "zip", DIST, name)
     size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(target) for f in fs)
     print(f"完成：{exe}（{size / 1e6:.1f} MB）")
     print(f"發行用 zip：{zip_path}（{os.path.getsize(zip_path) / 1e6:.1f} MB）")
@@ -242,6 +251,8 @@ def main():
     ap.add_argument("command", nargs="?", default="build", choices=["build", "release", "publish"],
                     help="build：打包（預設）；release：本機完整發行；publish：上傳已打包的 zip")
     ap.add_argument("--onefile", action="store_true", help="打包成單一 exe（啟動較慢）")
+    ap.add_argument("--app", default="translator", choices=list(APPS),
+                    help="build：translator＝MTool翻譯器（預設）；center＝翻譯中心（開啟就是遊戲翻譯中心）")
     ap.add_argument("--skip-tests", action="store_true", help="不先跑自動化檢查（不建議）")
     ap.add_argument("--version", help="release：指定要發行的版本（例如 1.2.0）；不指定時自動把修訂版號 +1")
     ap.add_argument("--dry-run", action="store_true", help="release：只檢查與打包，不 commit、不打 tag、不上傳")
@@ -255,7 +266,7 @@ def main():
                 raise BuildError("請用 --tag 指定要上傳到哪個 Release，例如 --tag v1.2.0")
             publish(args.tag)
         else:
-            build(args.onefile, args.skip_tests)
+            build(args.onefile, args.skip_tests, args.app)
     except BuildError as e:
         sys.exit(f"\n失敗：{e}")
 

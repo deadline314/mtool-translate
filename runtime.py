@@ -90,6 +90,8 @@ def self_check(out_dir, extra_checks=()):
     check("HTTPS 憑證", certs_check)
     check("控制碼遮罩", lambda: None if unmask(*mask("\\C[2]テスト")) == "\\C[2]テスト" else 1 / 0)
     check("翻譯檔讀寫", json_check)
+    check("簡轉繁（本地模型 Sakura 用）",
+          lambda: None if __import__("translator.engines").engines.to_traditional("软件") == "軟體" else 1 / 0)
     for p in PROVIDERS:
         check(f"引擎：{p.name}", lambda p=p: engine_check(p))
     for name, fn in extra_checks:

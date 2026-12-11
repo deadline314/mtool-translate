@@ -39,6 +39,10 @@ class MTEngine(Engine):
     def translate(self, text):
         raise NotImplementedError
 
+    def translate_many(self, texts):
+        """一次翻多句（支援的服務一個請求送完，快很多）；回傳同樣數量的譯文。"""
+        return [self.translate(t) for t in texts]
+
 
 # ---------------------------------------------------------------- HTTP
 
@@ -49,16 +53,22 @@ def _retry_after(headers):
         return None
 
 
-def http_json(url, data=None, headers=None, timeout=120):
-    """送一次請求並回傳 JSON；把各種失敗分類成 FatalError / RateLimitError / RequestError / TransientError。"""
-    body = json.dumps(data).encode("utf-8") if data is not None else None
-    hdrs = {"Content-Type": "application/json", "User-Agent": "mtool-translate", **(headers or {})}
+def http_json(url, data=None, headers=None, timeout=120, form=None):
+    """送一次請求並回傳 JSON；把各種失敗分類成 FatalError / RateLimitError / RequestError / TransientError。
+    form：改用表單送出（dict），給只收表單的端點用。"""
+    if form is not None:
+        body, ctype = urllib.parse.urlencode(form).encode("utf-8"), "application/x-www-form-urlencoded"
+    else:
+        body, ctype = (json.dumps(data).encode("utf-8") if data is not None else None), "application/json"
+    hdrs = {"Content-Type": ctype, "User-Agent": "mtool-translate", **(headers or {})}
     try:
         req = urllib.request.Request(url, data=body, headers=hdrs)
         with urllib.request.urlopen(req, timeout=timeout) as r:
             raw = r.read()
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:300].strip()
+        if detail.startswith("<"):  # 錯誤頁是 HTML（例如 Google 限流頁），整頁印出來沒意義
+            detail = ""
         code = e.code
         if code in (401, 403):
             raise FatalError(f"金鑰無效或沒有權限（HTTP {code}）：{detail}") from e
@@ -108,8 +118,8 @@ class OpenAICompatEngine(ChatEngine):
 
     def complete(self, system, user):
         _require_model(self.model)
-        data = {"model": self.model,
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+        msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": user}]
+        data = {"model": self.model, "messages": msgs}  # 沒有系統提示的模型（例如混元翻譯）不送 system
         if self.temperature is not None:
             data["temperature"] = self.temperature
         r = http_json(self.base + "/chat/completions", data, self.headers, self.timeout)
@@ -160,25 +170,50 @@ class OllamaEngine(ChatEngine):
         return sorted(m["name"] for m in r.get("models", []) if isinstance(m, dict) and "name" in m)
 
 
+def to_traditional(text):
+    """簡體轉繁體（台灣用語）。Sakura 只會輸出簡體。"""
+    import opencc  # 只有用到 Sakura 才載入
+    global _S2TW
+    if _S2TW is None:
+        _S2TW = opencc.OpenCC("s2twp")
+    return _S2TW.convert(text)
+
+
+_S2TW = None
+
+
 class SakuraEngine(LineEngine):
     """
     Sakura 日翻中模型（llama.cpp server 的 OpenAI 相容端點）。
     Sakura 是用固定提示格式訓練的，不能套一般的 JSON 提示；一行一句送出、一行一句收回，輸出為簡體中文。
+    style="galtransl"：Sakura-GalTransl v3 系列的提示格式。traditional=True：輸出轉成繁體（台灣用語）。
     """
     SYSTEM = ("你是一个轻小说翻译模型，可以流畅通顺地以日本轻小说的风格将日文翻译成简体中文，"
               "并联系上下文正确使用人称代词，不擅自添加原文中没有的代词。")
+    SYSTEM_GALTRANSL = ("你是一个视觉小说翻译模型，可以通顺地使用给定的术语表以指定的风格将日文翻译成简体中文，"
+                        "并联系上下文正确使用人称代词，注意不要混淆使役态和被动态的主语和宾语，"
+                        "不要擅自添加原文中没有的特殊符号，也不要擅自增加或减少换行。")
 
-    def __init__(self, base_url, api_key="", model="sakura", temperature=0.1, timeout=300):
+    def __init__(self, base_url, api_key="", model="sakura", temperature=0.1, timeout=300, style="sakura",
+                 traditional=False):
         self.chat = OpenAICompatEngine(base_url, api_key, model or "sakura", temperature, timeout)
+        self.style, self.traditional = style, traditional
 
     def _request(self, lines, terms):
         text = "\n".join(lines)
-        if terms:
-            gpt_dict = "\n".join(f"{k}->{v}" for k, v in terms.items())
+        gpt_dict = "\n".join(f"{k}->{v}" for k, v in terms.items())
+        if self.style == "galtransl":
+            system = self.SYSTEM_GALTRANSL
+            user = (f"参考以下术语表（可为空，格式为src->dst #备注）：\n{gpt_dict}\n"
+                    f"根据以上术语表的对应关系和备注，结合历史剧情和上下文，将下面的文本从日文翻译成简体中文：\n{text}")
+        elif terms:
+            system = self.SYSTEM
             user = f"根据以下术语表（可以为空）：\n{gpt_dict}\n将下面的日文文本根据对应关系和备注翻译成中文：{text}"
         else:
-            user = f"将下面的日文文本翻译成中文：{text}"
-        reply = self.chat.complete(self.SYSTEM, user).strip("\n")
+            system, user = self.SYSTEM, f"将下面的日文文本翻译成中文：{text}"
+        reply = self.chat.complete(system, user).strip("\n")
+        if self.traditional:
+            reply = to_traditional(reply)
         if len(lines) == 1:
             return [reply]
         out = reply.split("\n")
@@ -287,6 +322,24 @@ def _split_long(line, limit):
     return parts
 
 
+class HyMTEngine(LineEngine):
+    """騰訊混元翻譯模型（Hy-MT2）：翻譯專用小模型，一句一個請求（靠伺服器同時處理多個請求加速），用官方提示格式。"""
+    TARGET = {"zh-TW": "繁体中文", "zh-CN": "简体中文", "en": "英语", "ja": "日语", "ko": "韩语"}
+
+    def __init__(self, base_url, tgt_lang="zh-TW", timeout=300):
+        self.chat = OpenAICompatEngine(base_url, "", "hy-mt", 0.3, timeout)
+        self.target = self.TARGET.get(tgt_lang, tgt_lang)
+
+    def translate_lines(self, texts, terms):
+        out = []
+        for t in texts:
+            refs = [f"{k} 翻译成 {v}" for k, v in terms.items() if k in t]
+            head = "参考下面的翻译：\n" + "\n".join(refs) + "\n" if refs else ""
+            out.append(self.chat.complete(
+                None, f"{head}将以下文本翻译为{self.target}，注意只需要输出翻译后的结果，不要额外解释：\n\n{t}").strip())
+        return out
+
+
 class MyMemoryEngine(MTEngine):
     """MyMemory 公開免費 API。匿名每天約 5,000 字，填 Email 可提高到約 50,000 字。"""
     URL = "https://api.mymemory.translated.net/get"
@@ -327,17 +380,95 @@ class GoogleFreeEngine(MTEngine):
         self.sl, self.tl, self.timeout = src_lang or "auto", tgt_lang, timeout
 
     def translate(self, text):
-        q = urllib.parse.urlencode({"client": "gtx", "sl": self.sl, "tl": self.tl, "dt": "t", "q": text})
-        r = http_json(self.URL + "?" + q, timeout=self.timeout)
+        q = urllib.parse.urlencode({"client": "gtx", "sl": self.sl, "tl": self.tl, "dt": "t"})
+        r = http_json(self.URL + "?" + q, timeout=self.timeout, form={"q": text})  # 用表單送：長文不會超過網址長度上限
         try:
             return "".join(seg[0] for seg in r[0] if seg and seg[0])
         except (TypeError, IndexError, KeyError):
             raise TransientError(f"Google 回應格式不對：{str(r)[:120]}")
 
+    def translate_many(self, texts):
+        """多句用換行接起來一次送（實測 100 句約 1.5 秒）；回來的行數對不上就拆半重送。"""
+        if len(texts) == 1 or any("\n" in t for t in texts):
+            return [self.translate(t) for t in texts]
+        out = self.translate("\n".join(texts)).rstrip("\n").split("\n")
+        if len(out) == len(texts):
+            return out
+        mid = len(texts) // 2
+        return self.translate_many(texts[:mid]) + self.translate_many(texts[mid:])
+
+
+class DeepLEngine(MTEngine):
+    """DeepL 官方 API。免費版金鑰結尾是 :fx，走 api-free 網域；每月 50 萬字。"""
+    LANG = {"ja": "JA", "en": "EN", "ko": "KO", "zh-TW": "ZH-HANT", "zh-CN": "ZH-HANS"}
+    SOURCE = {"zh-TW": "ZH", "zh-CN": "ZH"}  # 來源語言不分繁簡
+
+    def __init__(self, src_lang, tgt_lang, api_key="", timeout=30, url=""):
+        if not api_key:
+            raise FatalError("請填寫 DeepL 金鑰（在 DeepL 網站註冊 API Free 方案取得）")
+        free = api_key.endswith(":fx")
+        self.url = url or f"https://api{'-free' if free else ''}.deepl.com/v2/translate"
+        self.key, self.timeout = api_key, timeout
+        self.src = self.SOURCE.get(src_lang, self.LANG[src_lang])
+        self.tgt = self.LANG[tgt_lang]
+
+    def translate(self, text):
+        return self.translate_many([text])[0]
+
+    def translate_many(self, texts):  # 一次最多 50 句（DeepL 上限）；批次大小由服務設定控制
+        try:
+            r = http_json(self.url, {"text": list(texts), "source_lang": self.src, "target_lang": self.tgt},
+                          {"Authorization": f"DeepL-Auth-Key {self.key}"}, self.timeout)
+        except RequestError as e:
+            if "HTTP 456" in str(e):
+                raise RateLimitError("DeepL 本月免費額度已用完，下個月再續翻，或換用 Microsoft 翻譯") from e
+            raise
+        try:
+            out = [t["text"] for t in r["translations"]]
+        except (TypeError, IndexError, KeyError):
+            raise TransientError(f"DeepL 回應格式不對：{str(r)[:120]}")
+        if len(out) != len(texts):
+            raise TransientError(f"DeepL 回傳 {len(out)} 句，送出 {len(texts)} 句")
+        return out
+
+
+class MicrosoftEngine(MTEngine):
+    """Microsoft Translator（Azure AI Translator）。F0 免費方案每月 200 萬字；資源區域請選 Global。"""
+    URL = "https://api.cognitive.microsofttranslator.com/translate"
+    LANG = {"ja": "ja", "en": "en", "ko": "ko", "zh-TW": "zh-Hant", "zh-CN": "zh-Hans"}
+
+    def __init__(self, src_lang, tgt_lang, api_key="", timeout=30):
+        if not api_key:
+            raise FatalError("請填寫 Microsoft Translator 金鑰（Azure 建立 Translator 資源、定價選 F0、區域選 Global）")
+        self.key, self.timeout = api_key, timeout
+        self.q = urllib.parse.urlencode({"api-version": "3.0", "from": self.LANG[src_lang],
+                                         "to": self.LANG[tgt_lang]})
+
+    def translate(self, text):
+        return self.translate_many([text])[0]
+
+    def translate_many(self, texts):
+        r = http_json(f"{self.URL}?{self.q}", [{"Text": t} for t in texts],
+                      {"Ocp-Apim-Subscription-Key": self.key}, self.timeout)
+        try:
+            out = [item["translations"][0]["text"] for item in r]
+        except (TypeError, IndexError, KeyError):
+            raise TransientError(f"Microsoft 回應格式不對：{str(r)[:120]}")
+        if len(out) != len(texts):
+            raise TransientError(f"Microsoft 回傳 {len(out)} 句，送出 {len(texts)} 句")
+        return out
+
 
 # ---------------------------------------------------------------- 服務清單（介面依這份資料產生）
 
-CATEGORIES = ["雲端 API", "免費服務", "本地 AI", "本地 LLM"]
+CATEGORIES = ["翻譯 API", "雲端 API", "免費服務", "本地 AI", "本地 LLM"]
+CATEGORY_HELP = {
+    "翻譯 API": "DeepL、Microsoft 等專門的翻譯服務。每月有免費額度（要註冊拿金鑰），品質比免費服務穩定；沒有上下文能力。",
+    "雲端 API": "OpenAI、Gemini、DeepSeek 等 AI。品質好，支援上下文與術語表；需要金鑰，多數依用量計費。",
+    "免費服務": "不需金鑰。沒有上下文能力，量大會被限速，適合少量文本或先試試看。",
+    "本地 AI": "日翻中專用的本地模型（Sakura），完全離線、不花錢，需要先在本機啟動 llama.cpp。",
+    "本地 LLM": "Ollama、LM Studio 等本地通用模型，完全離線、不花錢、沒有額度，支援上下文與術語表；品質依模型而定。",
+}
 
 
 @dataclass(frozen=True)
@@ -354,6 +485,8 @@ class Provider:
     batch: int = 10
     timeout: int = 120
     key_label: str = "API Key"
+    steps: tuple = ()             # 怎麼拿到金鑰／怎麼架好本地服務，一步一行
+    link: str = ""                # 申請金鑰或下載軟體的網頁
     fields: frozenset = field(default=frozenset({"url", "key", "model"}))  # 介面要顯示哪些欄位
 
     @property
@@ -368,44 +501,92 @@ _FACTORIES = {
     "claude": lambda p, url, key, model, src, tgt: ClaudeEngine(key, model, timeout=p.timeout),
     "mymemory": lambda p, url, key, model, src, tgt: MyMemoryEngine(src, tgt, key, p.timeout),
     "google": lambda p, url, key, model, src, tgt: GoogleFreeEngine(src, tgt, p.timeout),
+    "deepl": lambda p, url, key, model, src, tgt: DeepLEngine(src, tgt, key, p.timeout),
+    "microsoft": lambda p, url, key, model, src, tgt: MicrosoftEngine(src, tgt, key, p.timeout),
 }
 
 PROVIDERS = [
+    Provider("deepl", "DeepL", "翻譯 API", "deepl",
+             "專門的翻譯 API，日翻中品質在翻譯 API 裡最好，可直接輸出繁體。免費方案（API Free）每月 50 萬字，"
+             "在 DeepL 網站註冊後取得金鑰（結尾是 :fx）。沒有上下文能力，術語以直接替換的方式套用。",
+             workers=4, batch=50, timeout=60, fields=frozenset({"key"}),
+             link="https://www.deepl.com/pro-api",
+             steps=("打開申請網頁，選「DeepL API Free」（免費）註冊；要填信用卡驗證身分，免費方案不會扣款。",
+                    "登入後到「帳戶」→「API 金鑰」頁面。",
+                    "複製金鑰（結尾是 :fx）貼到 API Key 欄位，按「測試連線」。")),
+    Provider("microsoft", "Microsoft 翻譯", "翻譯 API", "microsoft",
+             "Azure AI Translator。免費方案（F0）每月 200 萬字，適合量大的遊戲。在 Azure 建立 Translator 資源，"
+             "定價層選 F0、區域選 Global，再複製金鑰。沒有上下文能力。",
+             workers=2, batch=100, timeout=60, fields=frozenset({"key"}),
+             link="https://portal.azure.com/#create/Microsoft.CognitiveServicesTextTranslation",
+             steps=("打開申請網頁，用 Microsoft 帳號登入 Azure；第一次要建立免費帳戶（要信用卡驗證身分）。",
+                    "建立 Translator 資源：區域選「Global」、定價層選「F0」（免費，每月 200 萬字）。",
+                    "建好後打開該資源的「金鑰和端點」，複製「金鑰 1」貼到 API Key 欄位，按「測試連線」。")),
     Provider("claude", "Claude（Anthropic）", "雲端 API", "claude",
              "Anthropic 官方 API，翻譯品質最好。大量翻譯可改用 claude-haiku-5-5 或 claude-sonnet-5-5 降低成本。"
              "金鑰留空會讀環境變數 ANTHROPIC_API_KEY。",
-             model="claude-opus-5-5", workers=4, batch=25, fields=frozenset({"key", "model"})),
+             model="claude-opus-5-5", workers=4, batch=25, fields=frozenset({"key", "model"}),
+             link="https://console.anthropic.com/settings/keys",
+             steps=("打開申請網頁，註冊並登入 Anthropic Console，先儲值。",
+                    "按「Create Key」建立金鑰，複製貼到 API Key 欄位，按「測試連線」。")),
     Provider("openai", "OpenAI", "雲端 API", "openai",
              "OpenAI 官方 API。預設模型名稱可能過時，可按「取得模型清單」。",
-             base_url="https://api.openai.com/v1", model="gpt-4.1-mini", workers=4, batch=25),
+             base_url="https://api.openai.com/v1", model="gpt-4.1-mini", workers=4, batch=25,
+             link="https://platform.openai.com/api-keys",
+             steps=("打開申請網頁，註冊並登入 OpenAI Platform，先在 Billing 儲值。",
+                    "按「Create new secret key」，複製金鑰（sk- 開頭）貼到 API Key 欄位。",
+                    "按「取得模型清單」選模型，再按「測試連線」。")),
     Provider("gemini", "Google Gemini", "雲端 API", "openai",
              "Gemini 的 OpenAI 相容端點，金鑰在 Google AI Studio 申請。",
              base_url="https://generativelanguage.googleapis.com/v1beta/openai", model="gemini-2.5-flash",
-             workers=4, batch=25),
+             workers=4, batch=25, link="https://aistudio.google.com/apikey",
+             steps=("打開申請網頁，用 Google 帳號登入 Google AI Studio。",
+                    "按「Create API key」，複製金鑰貼到 API Key 欄位，按「測試連線」。",
+                    "免費方案有每分鐘、每天的次數上限；成人內容可能被安全過濾擋下（那幾句保留原文）。")),
     Provider("deepseek", "DeepSeek", "雲端 API", "openai",
              "DeepSeek 官方 API，價格便宜、中文品質不錯。",
-             base_url="https://api.deepseek.com/v1", model="deepseek-chat", workers=4, batch=25),
+             base_url="https://api.deepseek.com/v1", model="deepseek-chat", workers=4, batch=25,
+             link="https://platform.deepseek.com/api_keys",
+             steps=("打開申請網頁，註冊並登入 DeepSeek Platform，先儲值（翻一款遊戲通常不到台幣幾十元）。",
+                    "按「創建 API key」，複製金鑰貼到 API Key 欄位，按「測試連線」。")),
     Provider("custom", "自訂（OpenAI 相容）", "雲端 API", "openai",
              "任何相容 OpenAI /chat/completions 的服務，例如 OpenRouter、自架代理。位址填到 /v1 為止。",
-             base_url="https://", workers=2, batch=20),
+             base_url="https://", workers=2, batch=20, link="https://openrouter.ai/keys",
+             steps=("以 OpenRouter 為例：打開申請網頁，註冊後按「Create Key」複製金鑰。",
+                    "API 位址填 https://openrouter.ai/api/v1，金鑰貼到 API Key 欄位。",
+                    "按「取得模型清單」選模型（名稱結尾是 :free 的免費，但有次數上限），再按「測試連線」。")),
     Provider("mymemory", "MyMemory", "免費服務", "mymemory",
              "免費、不需註冊。匿名每天約 5,000 字，填 Email 可提高到約 50,000 字。"
              "沒有上下文能力，術語以直接替換的方式套用。",
-             key_label="Email（選填）", workers=2, batch=10, timeout=30, fields=frozenset({"key"})),
+             key_label="Email（選填）", workers=2, batch=10, timeout=30, fields=frozenset({"key"}),
+             steps=("不用申請，直接可以用。", "想提高每日額度：在 Email 欄位填你的信箱即可（不用註冊）。")),
     Provider("google", "Google 翻譯（非官方）", "免費服務", "google",
              "Google 翻譯網頁版的非官方端點，量大或某些網路環境會被擋（HTTP 429）。沒有上下文能力。",
-             workers=2, batch=10, timeout=30, fields=frozenset()),
+             workers=8, batch=100, timeout=30, fields=frozenset(),
+             steps=("不用申請，直接可以用。", "常出現「HTTP 429／500」或很慢時，改用 Microsoft 翻譯或本地 LLM。")),
     Provider("sakura", "Sakura（llama.cpp）", "本地 AI", "sakura",
              "日翻中專用模型，輸出為簡體中文。先用 llama.cpp 的 llama-server 載入 Sakura 模型再連線，金鑰留空。"
              "Sakura 有自己的提示格式，不使用前文參考與遊戲背景。",
-             base_url="http://localhost:8080/v1", model="sakura", temperature=0.1, timeout=300),
+             base_url="http://localhost:8080/v1", model="sakura", temperature=0.1, timeout=300,
+             link="https://github.com/SakuraLLM/SakuraLLM",
+             steps=("到 llama.cpp 的 GitHub Releases 下載 Windows 版（NVIDIA 選 cuda、AMD／Intel 選 vulkan）並解壓縮。",
+                    "從申請網頁的說明下載 Sakura 的 .gguf 模型（顯示記憶體 8GB 選 7B、16GB 以上選 14B）。",
+                    "在 llama.cpp 資料夾執行：llama-server -m 模型檔.gguf -ngl 999 -c 4096",
+                    "視窗開著不要關，回來按「測試連線」。")),
     Provider("ollama", "Ollama", "本地 LLM", "ollama",
              "先安裝 Ollama 並下載模型（例如在命令列執行 ollama pull qwen2.5:14b），不需要金鑰。",
              base_url="http://localhost:11434", model="qwen2.5:14b", temperature=0.2, timeout=300,
-             fields=frozenset({"url", "model"})),
+             fields=frozenset({"url", "model"}), link="https://ollama.com/download",
+             steps=("打開下載網頁，安裝 Ollama（裝好會自動在背景執行）。",
+                    "開命令列執行：ollama pull qwen2.5:14b（顯示記憶體 8GB 以下改用 qwen2.5:7b）。",
+                    "回來按「取得模型清單」選模型，再按「測試連線」。")),
     Provider("lmstudio", "LM Studio", "本地 LLM", "openai",
              "在 LM Studio 開啟 Local Server 並載入模型，金鑰留空；模型名稱可按「取得模型清單」。",
-             base_url="http://localhost:1234/v1", temperature=0.2, timeout=300),
+             base_url="http://localhost:1234/v1", temperature=0.2, timeout=300, link="https://lmstudio.ai",
+             steps=("打開下載網頁，安裝 LM Studio（NVIDIA、AMD 顯示卡都能用）。",
+                    "在 LM Studio 搜尋並下載模型，例如「Qwen3 14B」（顯示記憶體 8GB 以下選 7B／8B）。",
+                    "左邊「Developer」頁面載入模型，打開「Start Server」（狀態顯示 Running）。",
+                    "回來按「取得模型清單」選模型，金鑰留空，按「測試連線」。")),
 ]
 PROVIDER_BY_ID = {p.id: p for p in PROVIDERS}
 
@@ -414,3 +595,12 @@ def make_engine(provider, base_url="", api_key="", model="", src_lang="ja", tgt_
     """依服務設定建立引擎。設定有誤時丟 FatalError。"""
     return _FACTORIES[provider.kind](provider, base_url, (api_key or "").strip(), (model or "").strip(),
                                      src_lang, tgt_lang)
+
+
+def probe(engine, text, tgt_name):
+    """實際翻一句，確認金鑰、位址、模型都正確；回傳譯文。失敗丟 TranslatorError。"""
+    if isinstance(engine, ChatEngine):
+        return engine.complete(f"把使用者的文字翻譯成{tgt_name}，只輸出譯文。", text).strip()
+    if isinstance(engine, LineEngine):
+        return engine.translate_lines([text], {})[0].strip()
+    return engine.translate(text).strip()

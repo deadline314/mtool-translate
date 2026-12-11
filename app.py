@@ -3,17 +3,19 @@ import logging
 import logging.handlers
 import os
 import queue
+import subprocess
 import sys
 import threading
 import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from runtime import APP_ID, app_dir, resource_path, self_check
+from runtime import APP_ID, FROZEN, app_dir, resource_path, self_check
 from settings import load_settings, save_settings
-from translator import (__version__, CATEGORIES, LANGS, MTOOL_JSON, PHASE_TERMS, PHASE_TRANSLATE, PROVIDER_BY_ID, PROVIDERS,
-                        ChatEngine, Job, JobConfig, LineEngine, TranslatorError, make_engine,
+from translator import (__version__, CATEGORIES, CATEGORY_HELP, LANGS, MTOOL_JSON, PHASE_TERMS, PHASE_TRANSLATE,
+                        PROVIDER_BY_ID, PROVIDERS, Job, JobConfig, TranslatorError, make_engine, probe,
                         normalize_glossary, read_json, write_json_atomic)
+from service_picker import show_steps
 from ui_widgets import cjk_wrap, enable_file_drop, show_guide, tip
 
 APP_TITLE = f"MTool 翻譯器 {__version__}"
@@ -38,8 +40,10 @@ def lang_label(code):
 
 
 class App:
-    def __init__(self, root, settings_path=None, open_file=None):
+    def __init__(self, root, settings_path=None, open_file=None, on_open_hub=None):
+        """root：Tk 或 Toplevel（在翻譯中心裡當子視窗開）。on_open_hub：已在翻譯中心裡時，按鈕改成切回它。"""
         self.root = root
+        self.on_open_hub = on_open_hub
         self.settings_path = settings_path or os.path.join(app_dir(), "settings.json")
         self.s = load_settings(self.settings_path)
         self.q = queue.Queue()
@@ -70,7 +74,7 @@ class App:
         self.drop_enabled = enable_file_drop(root, lambda paths: q.put(("drop", paths)))
         if open_file:  # 把檔案拖到程式圖示上開啟
             self._on_files_dropped([open_file])
-        root.after(100, self._poll)
+        self._poll_id = root.after(100, self._poll)
         if not self.s["guide_seen"]:
             root.after(400, self._open_guide)
 
@@ -112,15 +116,9 @@ class App:
         self.cat_var = tk.StringVar()
         cats = ttk.Frame(e)
         cats.grid(row=0, column=0, columnspan=3, sticky="w", **pad)
-        cat_help = {
-            "雲端 API": "Claude、OpenAI、Gemini、DeepSeek 等。品質最好，支援上下文與術語表；需要金鑰，依用量計費。",
-            "免費服務": "不需金鑰。沒有上下文能力，每天有額度上限，適合少量文本或先試試看。",
-            "本地 AI": "日翻中專用的本地模型（Sakura），完全離線、不花錢，需要先在本機啟動 llama.cpp。",
-            "本地 LLM": "Ollama、LM Studio 等本地通用模型，完全離線、不花錢，支援上下文與術語表；品質依模型而定。",
-        }
         for c in CATEGORIES:
             tip(self._lock(ttk.Radiobutton(cats, text=c, value=c, variable=self.cat_var, command=self._on_category)),
-                cat_help[c]).pack(side="left", padx=(0, 16))
+                CATEGORY_HELP[c]).pack(side="left", padx=(0, 16))
         tip(ttk.Label(e, text="服務"), "這個類別底下可用的服務。").grid(row=1, column=0, sticky="w", **pad)
         self.provider_var = tk.StringVar()
         self.provider_cb = tip(self._lock(ttk.Combobox(e, textvariable=self.provider_var, state="readonly"), "readonly"),
@@ -154,6 +152,8 @@ class App:
         self.test_btn = tip(self._lock(ttk.Button(btns, text="測試連線", command=self._test_engine)),
                             f"用目前的設定實際翻譯一句「{TEST_SENTENCE}」，確認金鑰、位址、模型都正確。")
         self.test_btn.pack(side="left", padx=4)
+        tip(ttk.Button(btns, text="申請步驟", command=lambda: show_steps(self.root, self.provider)),
+            "怎麼拿到金鑰、怎麼架好本地模型").pack(side="left", padx=4)
 
         nums = ttk.Frame(e)
         nums.grid(row=6, column=0, columnspan=3, sticky="w", **pad)
@@ -272,14 +272,16 @@ class App:
         a.columnconfigure(0, weight=1)
         self.next_lbl = tip(ttk.Label(a, foreground="#1a5fb4"), "依目前狀態建議的下一步。")
         self.next_lbl.grid(row=0, column=0, sticky="w")
+        tip(ttk.Button(a, text="遊戲翻譯中心", command=self._open_hub),
+            "開遊戲就自動翻譯（Unity、RPG Maker MV/MZ）").grid(row=0, column=1, padx=4)
         tip(ttk.Button(a, text="使用說明", command=self._open_guide), "完整的操作步驟與小技巧。").grid(
-            row=0, column=1, padx=4)
+            row=0, column=2, padx=4)
         self.start_btn = tip(self._lock(ttk.Button(a, text="開始翻譯", command=self._start_translate)),
                              "開始翻譯。輸出檔已存在時會從中斷處續翻。")
-        self.start_btn.grid(row=0, column=2, padx=4)
+        self.start_btn.grid(row=0, column=3, padx=4)
         self.stop_btn = tip(ttk.Button(a, text="停止", command=self._stop, state="disabled"),
                             "不再送出新請求；進行中的請求結束後存檔停止。之後按「開始翻譯」會接著翻。")
-        self.stop_btn.grid(row=0, column=3, padx=4)
+        self.stop_btn.grid(row=0, column=4, padx=4)
 
     # ================================================================ 說明文字
 
@@ -430,13 +432,8 @@ class App:
 
         def test():
             t0 = time.monotonic()
-            if isinstance(eng, ChatEngine):
-                r = eng.complete(f"把使用者的文字翻譯成{tgt}，只輸出譯文。", TEST_SENTENCE)
-            elif isinstance(eng, LineEngine):
-                r = eng.translate_lines([TEST_SENTENCE], {})[0]
-            else:
-                r = eng.translate(TEST_SENTENCE)
-            return provider_id, time.monotonic() - t0, r.strip()[:200]
+            r = probe(eng, TEST_SENTENCE, tgt)
+            return provider_id, time.monotonic() - t0, r[:200]
         self.test_btn.configure(state="disabled")
         self._log("測試連線中…")
         self._run_bg(test, "tested")
@@ -735,7 +732,7 @@ class App:
         except Exception:
             log.exception("UI update failed")
         finally:
-            self.root.after(100, self._poll)
+            self._poll_id = self.root.after(100, self._poll)
 
     def _handle(self, kind, val):
         if kind == "log":
@@ -834,6 +831,16 @@ class App:
             if self._need_input():
                 self._import_terms_from(g)
 
+    def _open_hub(self):
+        """另開一個程序跑遊戲翻譯中心：它要常駐，關掉翻譯器不能把它一起關掉。"""
+        if self.on_open_hub:
+            return self.on_open_hub()
+        cmd = [sys.executable, "--serve"] if FROZEN else [sys.executable, os.path.abspath(__file__), "--serve"]
+        try:
+            subprocess.Popen(cmd)
+        except OSError as e:
+            messagebox.showerror("開不了遊戲翻譯中心", str(e), parent=self.root)
+
     def _open_guide(self):
         def seen():
             self.s["guide_seen"] = True
@@ -855,6 +862,11 @@ class App:
             self._wait_then_close(time.monotonic())
             return
         self._save_settings()
+        self._destroy()
+
+    def _destroy(self):
+        # 在翻譯中心裡是子視窗：程式還在跑，排好的 _poll 要先取消，不然會呼叫到已刪除的指令
+        self.root.after_cancel(self._poll_id)
         self.root.destroy()
 
     def _wait_then_close(self, t0):
@@ -862,7 +874,7 @@ class App:
         if self.worker and self.worker.is_alive() and time.monotonic() - t0 < 60:
             self.root.after(200, self._wait_then_close, t0)
         else:
-            self.root.destroy()
+            self._destroy()
 
 
 def setup_logging(base):
@@ -887,11 +899,24 @@ def _startup_check():
         root.destroy()
 
 
-def main(argv=None):
+def _hub_check():
+    """遊戲翻譯中心的模組與要裝進遊戲的外掛檔都有打包進來。"""
+    import games
+    import hub  # noqa: F401
+    import local_model  # noqa: F401
+    import service_picker  # noqa: F401
+    plugin = resource_path(os.path.join("games", "mtt_translate.js"))
+    if not os.path.exists(plugin):
+        raise FileNotFoundError(plugin)
+    return f"支援 {sum(a.supported for a in games.ADAPTERS)} 種引擎自動翻譯，可辨識 {len(games.ADAPTERS)} 種"
+
+
+def main(argv=None, home="translator"):
+    """home：translator＝MTool 翻譯器為首頁；hub＝遊戲翻譯中心為首頁（翻譯中心.exe，見 center.py）。"""
     argv = sys.argv[1:] if argv is None else argv
     base = app_dir()
     if "--self-check" in argv:
-        sys.exit(self_check(base, [("主視窗啟動", _startup_check)]))
+        sys.exit(self_check(base, [("主視窗啟動", _startup_check), ("遊戲翻譯中心", _hub_check)]))
     setup_logging(base)
     if sys.platform == "win32":
         try:
@@ -901,6 +926,9 @@ def main(argv=None):
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
         except (AttributeError, OSError):
             pass
+    if "--serve" in argv or home == "hub":
+        import hub  # 遊戲翻譯中心：偵測遊戲、自動掛載翻譯、內建翻譯伺服器
+        return hub.run(os.path.join(base, "settings.json"))
     root = tk.Tk()
     try:
         ttk.Style().theme_use("vista" if sys.platform == "win32" else "clam")

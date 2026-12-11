@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
 from translator import formats
-from translator.engines import (PROVIDER_BY_ID, ClaudeEngine, GoogleFreeEngine, MyMemoryEngine, OllamaEngine,
+from translator.engines import (PROVIDER_BY_ID, ClaudeEngine, DeepLEngine, HyMTEngine, MicrosoftEngine, GoogleFreeEngine, MyMemoryEngine, OllamaEngine,
                                 OpenAICompatEngine, SakuraEngine, make_engine)
 from translator.errors import FatalError, RateLimitError, RequestError, TransientError
 from translator.pipeline import Job, JobConfig
@@ -25,6 +25,10 @@ def tr(s):
 
 
 def chat_reply(system, user):
+    if system is None:  # 混元翻譯：沒有 system，原文在最後一段
+        return tr(user.rsplit("\n\n", 1)[1])
+    if system.startswith("你是一个视觉小说"):  # Sakura-GalTransl：簡體輸出
+        return "\n".join(tr(line).replace("來", "来") for line in user.split("简体中文：\n", 1)[1].split("\n"))
     if system.startswith("你是一个轻小说"):  # Sakura 一行一句
         text = user.split("翻译成中文：", 1)[1]
         return "\n".join(tr(line) for line in text.split("\n"))
@@ -51,11 +55,14 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _body(self):
-        return json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self.headers.get("Content-Type", "").startswith("application/x-www-form-urlencoded"):
+            return {k: v[0] for k, v in urllib.parse.parse_qs(raw.decode("utf-8")).items()}
+        return json.loads(raw or b"{}")
 
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
-        if u.path == "/v1/models" and self.headers.get("x-api-key"):
+        if u.path == "/v1/models" and self._api_key():
             return self._send(200, {"data": [{"id": "claude-haiku-5-5", "type": "model", "display_name": "Haiku",
                                               "created_at": "2026-01-01T00:00:00Z"}],
                                     "has_more": False, "first_id": "claude-haiku-5-5", "last_id": "claude-haiku-5-5"})
@@ -71,6 +78,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"responseStatus": 429, "quotaFinished": True, "responseData": {}})
             return self._send(200, {"responseStatus": 200, "responseData": {"translatedText": tr(text) + "&#39;"}})
         self._send(404, {"error": "not found"})
+
+    def _api_key(self):
+        """Anthropic SDK 1.x 送 x-api-key，2.x 改送 Authorization: Bearer。"""
+        bearer = self.headers.get("Authorization", "")
+        return self.headers.get("x-api-key") or (bearer[7:] if bearer.startswith("Bearer ") else "")
 
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
@@ -93,7 +105,7 @@ class Handler(BaseHTTPRequestHandler):
             if model == "slow":
                 time.sleep(0.15)
             msgs = body["messages"]
-            content = chat_reply(msgs[0]["content"], msgs[1]["content"])
+            content = chat_reply(None if len(msgs) == 1 else msgs[0]["content"], msgs[-1]["content"])
             if model == "thinker":
                 content = "好，先想想 {格式}...</think>\n" + content
             return self._send(200, {"choices": [{"message": {"content": content}, "finish_reason": "stop"}]})
@@ -102,7 +114,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"message": {"content": chat_reply(msgs[0]["content"], msgs[1]["content"])},
                                     "done_reason": "stop"})
         if u.path == "/v1/messages":
-            if self.headers.get("x-api-key") == "bad":
+            if self._api_key() == "bad":
                 return self._send(401, {"type": "error", "error": {"type": "authentication_error", "message": "bad"}})
             model = body["model"]
             stop = "refusal" if model == "claude-refuse" else "end_turn"
@@ -110,6 +122,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"id": "msg_1", "type": "message", "role": "assistant", "model": model,
                                     "content": [{"type": "text", "text": text}], "stop_reason": stop,
                                     "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}})
+        if u.path == "/single":  # Google 免費：多行用換行接起來；含 MERGE 的批次故意少回一行
+            lines = body["q"].split("\n")
+            if "MERGE" in body["q"] and len(lines) > 1:
+                lines = [" ".join(lines[:2])] + lines[2:]
+            return self._send(200, [[["\n".join(tr(line) for line in lines), body["q"]]]])
+        if u.path == "/v2/translate":  # DeepL
+            if body["text"] == ["QUOTA"]:
+                return self._send(456, {"message": "Quota exceeded"})
+            return self._send(200, {"translations": [{"text": tr(t)} for t in body["text"]]})
+        if u.path == "/translate":  # Microsoft
+            return self._send(200, [{"translations": [{"text": tr(x["Text"]), "to": "zh-Hant"}]} for x in body])
         self._send(404, {"error": "not found"})
 
 
@@ -245,11 +268,75 @@ class FreeServicesTest(ServerTest):
                 GoogleFreeEngine("ja", "zh-TW", timeout=2).translate("はい")
 
 
+class BatchTest(ServerTest):
+    def google(self):
+        return mock.patch.object(GoogleFreeEngine, "URL", self.url + "/single")
+
+    def test_google_sends_many_lines_in_one_request_and_splits_on_mismatch(self):
+        with self.google():
+            eng = GoogleFreeEngine("ja", "zh-TW", timeout=5)
+            Handler.state.clear()
+            self.assertEqual(eng.translate_many(["はい", "いいえ", "アリス"]), ["是", "否", "愛麗絲"])
+            self.assertEqual(len(Handler.state["posts"]), 1)
+            Handler.state.clear()
+            self.assertEqual(eng.translate_many(["はい", "MERGE", "いいえ", "アリス"]), ["是", "MERGE", "否", "愛麗絲"])
+            self.assertGreater(len(Handler.state["posts"]), 1)  # 行數對不上 → 拆半重送，最後每行都對齊
+
+    def test_deepl_and_microsoft_send_one_request_per_batch(self):
+        eng = DeepLEngine("ja", "zh-TW", "abc:fx", timeout=5, url=self.url + "/v2/translate")
+        Handler.state.clear()
+        self.assertEqual(eng.translate_many(["はい", "いいえ"]), ["是", "否"])
+        with mock.patch.object(MicrosoftEngine, "URL", self.url + "/translate"):
+            self.assertEqual(MicrosoftEngine("ja", "zh-TW", "k", timeout=5).translate_many(["はい", "いいえ"]), ["是", "否"])
+        self.assertEqual(len(Handler.state["posts"]), 2)
+
+    def test_pipeline_batches_mt_and_keeps_control_codes(self):
+        with self.google():
+            job = Job(GoogleFreeEngine("ja", "zh-TW", timeout=5), JobConfig(batch_size=50, workers=1))
+            Handler.state.clear()
+            res = job.translate_texts(["はい\\C[2]", "いいえ", "アリス"])
+        self.assertEqual(res.out, {"はい\\C[2]": "是\\C[2]", "いいえ": "否", "アリス": "愛麗絲"})
+        self.assertEqual(len(Handler.state["posts"]), 1)
+
+    def test_local_model_prompts(self):
+        base = self.url + "/v1"
+        saku = SakuraEngine(base, style="galtransl", traditional=True)
+        self.assertEqual(saku.translate_lines(["アリスが来た", "はい"], {}), ["愛麗絲來了", "是"])  # 簡體轉回繁體
+        self.assertEqual(HyMTEngine(base, "zh-TW").translate_lines(["はい", "アリス"], {"アリス": "愛麗絲"}),
+                         ["是", "愛麗絲"])
+        body = Handler.state["posts"][-1][2]
+        self.assertEqual(len(body["messages"]), 1)  # 混元不送 system
+        self.assertIn("アリス 翻译成 愛麗絲", body["messages"][0]["content"])
+
+
+class TranslationApiTest(ServerTest):
+    def test_deepl(self):
+        eng = DeepLEngine("ja", "zh-TW", "abc:fx", timeout=5, url=self.url + "/v2/translate")
+        self.assertEqual(eng.translate("はい"), "是")
+        path, headers, body = Handler.state["posts"][-1]
+        self.assertEqual((body["source_lang"], body["target_lang"]), ("JA", "ZH-HANT"))
+        self.assertEqual(headers["Authorization"], "DeepL-Auth-Key abc:fx")
+        with self.assertRaises(RateLimitError):
+            eng.translate("QUOTA")
+
+    def test_deepl_picks_free_or_pro_host_and_needs_key(self):
+        self.assertIn("api-free.deepl.com", DeepLEngine("ja", "zh-TW", "abc:fx").url)
+        self.assertIn("//api.deepl.com", DeepLEngine("ja", "zh-TW", "abc").url)
+        with self.assertRaises(FatalError):
+            DeepLEngine("ja", "zh-TW", "")
+
+    def test_microsoft(self):
+        with mock.patch.object(MicrosoftEngine, "URL", self.url + "/translate"):
+            self.assertEqual(MicrosoftEngine("ja", "zh-TW", "k", timeout=5).translate("はい"), "是")
+        path, headers, body = Handler.state["posts"][-1]
+        self.assertEqual(headers["Ocp-Apim-Subscription-Key"], "k")
+
+
 class FactoryTest(unittest.TestCase):
     def test_every_provider_builds(self):
         for p in PROVIDER_BY_ID.values():
             url = p.base_url if p.base_url.startswith("http") and p.base_url != "https://" else "http://x"
-            self.assertIsNotNone(make_engine(p, url, "", p.model or "m"), p.id)
+            self.assertIsNotNone(make_engine(p, url, "k", p.model or "m"), p.id)
 
 
 if __name__ == "__main__":

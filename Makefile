@@ -2,6 +2,7 @@
 #   make test                       跑全部自動化檢查
 #   make build                      打包資料夾版並產生發行用 zip
 #   make onefile                    打包成單一 exe
+#   make center                     打包「翻譯中心」：開啟就是遊戲翻譯中心（MTool翻譯器 是裡面的子視窗）
 #   make release                    發行下一個修訂版（1.0.0 已發行 → 發行 1.0.1；檢查 → 打包 → 打 tag 推上去 → 上傳 Release）
 #   make release VERSION=1.2.0      指定版本：先把版本號改成 1.2.0 並 commit，再發行
 #   make release-dry VERSION=1.2.0  演練發行：只檢查與打包，不 commit、不打 tag、不上傳
@@ -12,7 +13,7 @@
 PYTHON ?= python
 VERSION_ARG = $(if $(VERSION),--version $(VERSION),)
 
-.PHONY: help test build onefile release release-dry publish icon clean
+.PHONY: help test build onefile center release release-dry publish icon clean
 
 help:
 	$(PYTHON) build.py --help
@@ -25,6 +26,9 @@ build:
 
 onefile:
 	$(PYTHON) build.py --onefile
+
+center:
+	$(PYTHON) build.py --app center
 
 release:
 	$(PYTHON) build.py release $(VERSION_ARG)

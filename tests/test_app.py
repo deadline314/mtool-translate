@@ -102,6 +102,8 @@ class AppTest(AppTestBase):
 
     def test_field_states_follow_provider_and_values_are_remembered(self):
         a = self.app
+        a.cat_var.set("雲端 API")
+        a._on_category()
         a.key_var.set("sk-claude")
         a.cat_var.set("免費服務")
         a._on_category()

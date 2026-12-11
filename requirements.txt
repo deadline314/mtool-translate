@@ -1,1 +1,3 @@
 anthropic>=1.15
+py7zr>=0.21  # 遊戲翻譯中心：解 Unity 中文字型包
+opencc>=1.1  # 本地模型 Sakura 只輸出簡體，轉成台灣用語繁體

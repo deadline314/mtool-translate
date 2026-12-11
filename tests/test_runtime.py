@@ -34,7 +34,7 @@ class RuntimeTest(unittest.TestCase):
             try:
                 a = app.App(root)
                 self.assertEqual(a.settings_path, os.path.join(d, "settings.json"))
-                self.assertEqual(a.provider.id, "claude")
+                self.assertEqual(a.provider.id, "google")
             finally:
                 root.destroy()
 
