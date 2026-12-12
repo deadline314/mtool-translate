@@ -5,12 +5,13 @@ find_game(執行檔路徑) → Game 或 None。每種引擎一個 Adapter（見 
 import os
 
 from .base import NEEDS_RESTART, NOT_INSTALLED, READY, UNSUPPORTED, Adapter, Game, InstallError
+from .clickteam import ClickteamAdapter
 from .others import OTHER_ADAPTERS
 from .rpgmaker import RPGMakerAdapter
 from .unity import UnityAdapter
 from .wolf import WolfAdapter
 
-ADAPTERS = [UnityAdapter(), RPGMakerAdapter(), WolfAdapter(), *OTHER_ADAPTERS]
+ADAPTERS = [UnityAdapter(), RPGMakerAdapter(), WolfAdapter(), ClickteamAdapter(), *OTHER_ADAPTERS]
 UNKNOWN = Adapter()
 UNKNOWN.id, UNKNOWN.name, UNKNOWN.supported = "unknown", "認不出的引擎", False
 UNKNOWN.hint = "認不出這款遊戲的引擎。可以試試 MTool，或用 LunaTranslator 的畫面辨識（OCR）"

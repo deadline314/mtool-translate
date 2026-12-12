@@ -38,7 +38,7 @@ GUIDE = """1. 開著這個視窗，直接開遊戲（雙擊遊戲的 exe 就好�
 
 2. 翻譯中心會自動認出遊戲引擎：
    • Unity：自動裝好並把文字先翻好（幾分鐘），完成後重開遊戲就是中文。
-   • RPG Maker MV/MZ、WOLF RPG：關掉遊戲後會自動整款翻好（幾分鐘到半小時），再開就是中文。
+   • RPG Maker MV/MZ、WOLF RPG、Clickteam Fusion：關掉遊戲後會自動整款翻好（幾分鐘到半小時），再開就是中文。
    • 翻好的遊戲之後直接開就好，不用再開翻譯中心。
    • 其他引擎：列表會顯示「不能自動翻譯」，選它可以看原因和替代做法。
    • 不想要翻譯了：選遊戲 →「還原原版」。
@@ -47,7 +47,7 @@ GUIDE = """1. 開著這個視窗，直接開遊戲（雙擊遊戲的 exe 就好�
 
 4. 加入「遊戲資料夾」後，資料夾裡認不出引擎的遊戲也會提醒你。
 
-RPG Maker 的譯文存在遊戲的 mtt_translation.json，可以直接編輯；
+RPG Maker、Clickteam Fusion 的譯文存在遊戲的 mtt_translation.json，可以直接編輯；
 Unity 的譯文存在遊戲的 BepInEx\\Translation\\zh-TW\\Text 資料夾；
 WOLF 的譯文存在遊戲的 _mtt_wolf\\translation.json。"""
 

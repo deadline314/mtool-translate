@@ -71,7 +71,7 @@ def run(found, settings_path, quick=False):
             if full and not a.needs_translator:
                 continue                          # 第一輪就裝好了
             if not full and a.needs_translator and not a.quick_install:
-                continue                          # 不先翻就不能裝（WOLF）
+                continue                          # 不先翻就不能裝（WOLF、Clickteam）
             if full and not a.quick_install and a.is_installed(g):
                 continue
             t = time.monotonic()
