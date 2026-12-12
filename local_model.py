@@ -21,8 +21,9 @@ from translator.engines import HyMTEngine, SakuraEngine
 log = logging.getLogger(__name__)
 
 LLAMA_URL = "https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-win-vulkan-x64.zip"
-PARALLEL = 8               # 伺服器同時處理幾個請求；翻譯時同樣開這麼多條
-CONTEXT_PER_SLOT = 4096
+PARALLEL = 16              # 伺服器同時處理幾個請求；翻譯時同樣開這麼多條（RX 9070 XT 實測 16 條最快，8、32 條都慢三成）
+CONTEXT_PER_SLOT = 2048
+MAX_BATCH_CHARS = 700      # 一批原文的字數上限：原文＋譯文＋提示要放得進 CONTEXT_PER_SLOT
 START_TIMEOUT = 300        # 大模型第一次載入到顯示卡可能要一兩分鐘
 
 

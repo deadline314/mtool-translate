@@ -58,6 +58,8 @@ class Adapter:
     install_while_running = True   # False：遊戲開著時檔案被鎖住，要等遊戲關掉才裝
     needs_translator = False       # True：安裝時要先把整個遊戲翻好，install 會收到 translate=
 
+    quick_install = True           # False：不先翻好整個遊戲就不能裝（譯文是直接寫進遊戲資料的）
+
     def install(self, game, log=print, translate=None):
         """裝好翻譯，回傳一行說明。失敗丟 InstallError。
         translate(原文清單, 譯文檔路徑, log) → Job.translate 的結果 dict；只有 needs_translator 的引擎會收到。"""

@@ -419,6 +419,7 @@ class WolfAdapter(Adapter):
     name = "WOLF RPG Editor"
     install_while_running = False   # 遊戲開著時封包被鎖住，改不了名
     needs_translator = True
+    quick_install = False
 
     def detect(self, folder):
         try:

@@ -11,7 +11,7 @@ from unittest import mock
 
 import games
 import xunity_setup
-from games import procwatch, rpgmaker, unity
+from games import names, procwatch, rpgmaker, rpgmaker_text, unity, unity_text
 from games.base import InstallError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -131,6 +131,55 @@ class UnityInstallTest(TempDirTest):
                 with open(os.path.join(d, "BepInEx", "config", "AutoTranslatorConfig.ini"), encoding="utf-8") as f:
                     self.assertEqual("OverrideFont=" in f.read(), not il2cpp)
 
+    def unity_with_text(self, *texts):
+        exe = fake_unity(self.d, il2cpp=True)
+        blob = b"\0" * 8
+        for t in texts:
+            b = t.encode("utf-8")
+            blob += struct.pack("<I", len(b)) + b + b"\0" * (-len(b) % 4) + b"\xff\xff\0\0"
+        touch(os.path.join(self.d, "Game_Data", "level0"), blob)
+        return games.find_game(exe)
+
+    def test_text_is_pretranslated_into_xunity_file(self):
+        g = self.unity_with_text("はじめる", "左のドア\n右のドア", "id\tこんにちは\tx=1", "plain ascii", "絵.png")
+        cfg = os.path.join(self.d, "BepInEx", "config", "AutoTranslatorConfig.ini")
+        os.makedirs(os.path.join(self.d, "BepInEx", "plugins", "XUnity.AutoTranslator"))
+        touch(cfg, ("[Service]\nEndpoint=CustomTranslate\n[General]\nLanguage=zh\n[Custom]\n"
+                    f"Url={unity.SERVER_URL}\n[Behaviour]\nOverrideFont=Microsoft JhengHei\nFallbackFontTextMeshPro=sdf\n").encode())
+        seen = []
+
+        def translate(lines, out, log):
+            seen.extend(lines)
+            with open(out, "w", encoding="utf-8") as f:
+                json.dump({k: "譯=" + k[0] for k in lines}, f, ensure_ascii=False)
+            return {"stopped": False, "failed": 0}
+        self.assertIn("5 條", g.adapter.install(g, log=lambda m: None, translate=translate))
+        self.assertEqual(set(seen), {"はじめる", "左のドア", "右のドア", "こんにちは"})
+        with open(cfg, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("FallbackEndpoint=GoogleTranslateV2", text)   # 翻譯中心沒開也能翻
+        self.assertIn("Language=zh-TW", text)
+        self.assertNotIn("JhengHei", text)
+        self.assertIn("OverrideFontTextMeshPro=sdf\n", text)       # 整段同一個字型，大小才一致
+        with open(os.path.join(self.d, "BepInEx", "Translation", "zh-TW", "Text", "mtt_pretranslated.txt"),
+                  encoding="utf-8-sig") as f:
+            got = f.read().splitlines()
+        self.assertIn("はじめる=譯\\=は", got)
+        self.assertIn("左のドア\\n右のドア=譯\\=左\\n譯\\=右", got)    # 畫面上整段一起顯示
+
+    def test_bundle_is_decompressed(self):
+        import lz4.block
+        text = "ふくろの中".encode("utf-8")
+        data = b"\0" * 8 + struct.pack("<I", len(text)) + text + b"\0" * 8
+        packed = lz4.block.compress(data, store_size=False)
+        info = b"\0" * 16 + struct.pack(">i", 1) + struct.pack(">IIH", len(data), len(packed), 3) + \
+            struct.pack(">i", 1) + struct.pack(">qqI", 0, len(data), 4) + b"CAB-1\0"
+        head = b"UnityFS\0" + struct.pack(">I", 6) + b"5.x.x\0" + b"2019.4.1f1\0" + \
+            struct.pack(">qIII", 0, len(info), len(info), 0)
+        path = os.path.join(self.d, "b")
+        touch(path, head + info + packed)
+        self.assertEqual([s for d in unity_text.bundle_data(path) for s in unity_text.serialized_strings(d)], ["ふくろの中"])
+
     def test_cli_finds_nested_folders_and_reads_env(self):
         fake_unity(os.path.join(self.d, "a", "inner"))
         os.makedirs(os.path.join(self.d, "not_unity"))
@@ -172,6 +221,82 @@ class RPGMakerInstallTest(TempDirTest):
         with open(os.path.join(self.web, "mtt_translation.json"), encoding="utf-8") as f:
             self.assertEqual(json.load(f), {"はい": "對", "いいえ": "否"})
         self.assertIn("1 條", msg)
+
+    def test_simplified_mtool_map_becomes_traditional_and_is_split_by_line(self):
+        with open(os.path.join(self.d, "trs.json"), "w", encoding="utf-8") as f:
+            json.dump({"はい\nいいえ": "这个软件\n没关系"}, f, ensure_ascii=False)
+        self.game.adapter.install(self.game, log=lambda m: None)
+        with open(os.path.join(self.web, "mtt_translation.json"), encoding="utf-8") as f:
+            got = json.load(f)
+        self.assertEqual(got, {"はい\nいいえ": "這個軟體\n沒關係", "はい": "這個軟體", "いいえ": "沒關係"})
+
+    def write_data(self):
+        docs = {
+            "Map001": {"displayName": "はじまりの村", "events": [None, {"name": "編集用の名前", "pages": [{"list": [
+                {"code": 101, "parameters": ["face", 0, 0, 2, "アリス"]},
+                {"code": 401, "parameters": ["  こんにちは\\C[2]"]},
+                {"code": 102, "parameters": [["はい", "いいえ"], 1]},
+                {"code": 231, "parameters": [1, "立ち絵アリス", 0]},
+                {"code": 355, "parameters": ["$gameVariables.setValue(1, 'ひみつ'); play(\"音.ogg\")"]},
+                {"code": 357, "parameters": ["P", "show", "", {"text": "{\"a\":\"まどの文字\"}"}]}]}]}]},
+            "Items": [None, {"name": "薬草", "description": "体力を回復\nする", "note": "<メモ:内部>"}],
+            "System": {"gameTitle": "テスト", "switches": ["", "スイッチ名"], "terms": {"messages": {"a": "%1は倒れた！"}}},
+            "Broken": None}
+        os.makedirs(os.path.join(self.web, "data"), exist_ok=True)
+        for name, doc in docs.items():
+            with open(os.path.join(self.web, "data", name + ".json"), "w", encoding="utf-8") as f:
+                f.write("{壞掉" if doc is None else json.dumps(doc, ensure_ascii=False))
+
+    def test_text_lines_cover_display_text_only(self):
+        self.write_data()
+        got = rpgmaker_text.lines(self.web, [{"name": "x", "status": True, "parameters": {"t": "[\"ラベル\"]"}},
+                                             {"name": "y", "status": False, "parameters": {"t": "オフの外掛"}}])
+        self.assertEqual(set(got), {"はじまりの村", "アリス", "こんにちは\\C[2]", "はい", "いいえ", "ひみつ", "まどの文字",
+                                    "薬草", "体力を回復", "する", "テスト", "%1は倒れた！", "ラベル"})
+
+    def test_install_translates_everything_before_enabling_plugin(self):
+        self.write_data()
+        seen = []
+
+        def stopped(lines, out, log, glossary=None):
+            self.assertNotIn("MTT_Translate", self.names())  # 翻完才啟用
+            seen.extend(lines)
+            return {"stopped": True}
+        with self.assertRaises(InstallError):
+            self.game.adapter.install(self.game, log=lambda m: None, translate=stopped)
+        self.assertIn("アリス", seen)
+        self.assertFalse(self.game.adapter.is_installed(self.game))
+        msg = self.game.adapter.install(self.game, log=lambda m: None,
+                                        translate=lambda *a, **kw: {"stopped": False, "failed": 3})
+        self.assertIn("3 行翻譯失敗", msg)
+        self.assertTrue(self.game.adapter.is_installed(self.game))
+
+    def test_names_are_unified_and_inconsistent_lines_retranslated(self):
+        self.write_data()
+        store = os.path.join(self.web, "mtt_translation.json")
+        # 句子裡過半叫「艾莉絲」，單獨翻的名字卻是「愛麗絲」：以主流為準，叫法不同的那句重翻
+        mapping = {f"アリスが{w}": f"艾莉絲{w}" for w in "甲乙丙丁戊己庚辛"} | {"アリス": "愛麗絲", "アリスは走る": "阿里斯在跑"}
+        mapping |= {f"{w}です": f"是{w}" for w in "一二三四五六"}
+        with open(store, "w", encoding="utf-8") as f:
+            json.dump(mapping, f, ensure_ascii=False)
+        calls = []
+
+        def translate(lines, out, log, glossary=None):
+            calls.append(glossary)
+            with open(out, encoding="utf-8") as f:
+                self.assertNotIn("アリスは走る", json.load(f))
+            return {"stopped": False, "failed": 0}      # 沒重翻成
+        rpgmaker.translate_consistently(self.web, ["アリス", "アリスは走る"], translate, log=lambda m: None)
+        self.assertEqual(calls, [{"アリス": "艾莉絲"}])
+        with open(store, encoding="utf-8") as f:
+            got = json.load(f)
+        self.assertEqual((got["アリス"], got["アリスは走る"]), ("艾莉絲", "阿里斯在跑"))   # 重翻失敗就放回舊的
+
+    def test_name_matching_avoids_partial_words(self):
+        self.assertFalse(names.usable("あい"))             # 會誤中「あいつ」
+        self.assertFalse(names.usable("勇者"))
+        m = {"ミア": "米婭", "プレミアムだ": "是高級品", "ミアだ": "是蜜雅"}
+        self.assertEqual(names.unify(["ミア"], m), ({"ミア": "米婭"}, {"ミアだ"}))
 
     def test_unreadable_plugins_js_is_left_untouched(self):
         with open(self.plugins_js, "w", encoding="utf-8") as f:
@@ -262,10 +387,30 @@ NODE_HARNESS = textwrap.dedent(r"""
         Window_Selectable.prototype.refresh = function () { this.refreshed++; };
         function Scene_Base() {}
         Scene_Base.prototype.update = () => {};
-        Object.assign(global, { Window_Base, Window_Message, Window_Selectable, Scene_Base });
+        Window_Base.prototype.actorName = () => "アリス";
+        function Bitmap() {}
+        Bitmap.prototype.drawText = function (t) { return t; };
+        Bitmap.prototype.fontFace = "GameFont";
+        Bitmap.prototype._makeFontNameText = function () { return "28px " + this.fontFace; };
+        const TextManager = { message: () => "%1は%2を見つけた！" };
+        const DataManager = { onLoad() {} };
+        Object.assign(global, { Window_Base, Window_Message, Window_Selectable, Scene_Base, Bitmap, TextManager, DataManager });
         eval(fs.readFileSync(file, "utf8"));
 
         const w = new Window_Base(), out = {};
+        out.actor = w.actorName();
+        out.bitmap = new Bitmap().drawText(" アリス ");
+        const bmp = new Bitmap();
+        out.font = [bmp._makeFontNameText(), bmp.fontFace];
+        out.bitmapMiss = new Bitmap().drawText("知らない");
+        out.tag = window.MTT.translate("\\n<アリス>アリス");
+        const empty = [null];
+        Object.assign(window, { $dataActors: [null, { name: "アリス" }], $dataEnemies: empty, $dataItems: [null, { name: "くすり" }],
+            $dataWeapons: empty, $dataArmors: empty, $dataStates: empty,
+            $dataSkills: [null, { name: "ファイア", message1: "は唱えた！", message2: "" }] });
+        DataManager.onLoad(window.$dataSkills);
+        out.skill = window.$dataSkills[1];
+        out.composed = w.drawText(TextManager.message().replace("%1", "アリス").replace("%2", "くすり"));
         out.hit = w.convertEscapeCharacters("はい");
         out.lines = w.convertEscapeCharacters("はい\nいいえ");
         out.first = w.drawText("こんにちは");               // 先顯示原文、背景送出
@@ -309,7 +454,8 @@ NODE_HARNESS = textwrap.dedent(r"""
 class PluginScriptTest(TempDirTest):
     def test_translation_logic(self):
         with open(os.path.join(self.d, "mtt_translation.json"), "w", encoding="utf-8") as f:
-            json.dump({"はい": "是", "いいえ": "否"}, f, ensure_ascii=False)
+            json.dump({"はい": "是", "いいえ": "否", "アリス": "愛麗絲", "くすり": "藥", "は唱えた！": "詠唱了！",
+                       "%1は%2を見つけた！": "%1找到了%2！", "さようなら": "さようなら"}, f, ensure_ascii=False)
         harness = os.path.join(self.d, "harness.js")
         with open(harness, "w", encoding="utf-8") as f:
             f.write(NODE_HARNESS)
@@ -318,6 +464,11 @@ class PluginScriptTest(TempDirTest):
         self.assertEqual(r.returncode, 0, r.stderr)
         out = json.loads(r.stdout)
         self.assertEqual(out["hit"], "是")
+        self.assertEqual((out["actor"], out["bitmap"], out["bitmapMiss"]), ("愛麗絲", " 愛麗絲 ", "知らない"))
+        self.assertIn("\\n<愛麗絲>", out["tag"])           # 名牌裡的名字也換
+        self.assertEqual(out["font"], ['28px "Microsoft JhengHei", GameFont', "GameFont"])   # 統一字型，不改遊戲的設定值
+        self.assertEqual((out["skill"]["message1"], out["skill"]["name"]), ("詠唱了！", "ファイア"))  # 名稱不動
+        self.assertEqual(out["composed"], "愛麗絲找到了藥！")      # 執行中組出來的句子
         self.assertEqual(out["lines"], "是\n否")                 # 整段沒有但逐行都有
         self.assertEqual((out["first"], out["later"]), ("こんにちは", "譯:こんにちは"))
         self.assertEqual(out["kanjiOnly"], "王国")                # 沒有假名：不送伺服器

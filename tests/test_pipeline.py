@@ -240,6 +240,28 @@ class OtherEnginesTest(unittest.TestCase):
         Run(FakeMT(), glossary={"アリス": "愛麗絲"}).translate(["\\C[2]アリス\\C[0]が来た"], self.out)
         self.assertEqual(formats.read_json(self.out)["\\C[2]アリス\\C[0]が来た"], "\\C[2]愛麗絲\\C[0]來了")
 
+    def test_dropped_control_codes_are_recovered(self):
+        sent = []
+
+        class Dropper(LineEngine):      # 像小模型：不管原文有什麼佔位符都弄丟
+            def translate_lines(self, texts, terms):
+                sent.extend(texts)
+                return [re.sub(r"\[\[\d+\]\]", "", fake_translate(t)) for t in texts]
+        src = ["\\C[2] アリス\\C[0]", "はい\\I[5]いいえ\\!"]
+        Run(Dropper(), cfg(workers=1, batch_size=5, retries=0)).translate(src, self.out)
+        self.assertEqual(formats.read_json(self.out), {src[0]: "\\C[2] 愛麗絲\\C[0]", src[1]: "是\\I[5]否\\!"})
+        self.assertIn("アリス", sent)                  # 頭尾的控制碼不送去翻
+
+        class Refuser(Dropper):         # 分段重翻被拒絕：算失敗，不能把原文當譯文
+            def translate_lines(self, texts, terms):
+                if "いいえ" in texts:
+                    raise RequestError("不行")
+                return super().translate_lines(texts, terms)
+        os.remove(self.out)
+        r = Run(Refuser(), cfg(workers=1, batch_size=5, retries=0))
+        r.translate(src, self.out)
+        self.assertEqual(r.progress[-1].failed, 1)
+
     def test_mt_partial_batch_kept_on_transient_failure(self):
         class HalfDown(MTEngine):
             def translate(self, text):

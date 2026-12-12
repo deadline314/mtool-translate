@@ -19,7 +19,7 @@ from .engines import ChatEngine, LineEngine
 from .errors import Cancelled, FatalError, RateLimitError, RequestError, TranslatorError, TransientError
 from .formats import MTOOL_JSON
 from .text import (LANGS, mask, needs_translation, normalize_glossary, parse_json_reply, placeholder_error,
-                   relevant_terms, strip_placeholder_spaces, term_error, unmask)
+                   relevant_terms, split_edges, split_placeholders, strip_placeholder_spaces, term_error, unmask)
 
 log = logging.getLogger(__name__)
 
@@ -387,8 +387,9 @@ class Job:
             return
         masked = [mask(k) for k in batch]
         terms = relevant_terms(self.glossary, batch)
+        send = lambda texts: self._call(self.engine.translate_lines, texts, terms)  # noqa: E731
         try:
-            outs = self._call(self.engine.translate_lines, [m for m, _ in masked], terms)
+            outs = send([split_edges(m)[1] for m, _ in masked])
         except RequestError as e:
             if len(batch) == 1:
                 res.failed[batch[0]] = str(e)
@@ -397,50 +398,54 @@ class Job:
             self._translate_lines(batch[:mid], res)
             self._translate_lines(batch[mid:], res)
             return
-        cjk = self.cfg.tgt_lang[:2] in ("zh", "ja")
         for k, (m, codes), t in zip(batch, masked, outs):
-            err = placeholder_error(m, t)
-            if err:
-                res.failed[k] = err
-                continue
-            final = unmask(strip_placeholder_spaces(t) if cjk else t, codes)
-            res.out[k] = final
-            err = term_error(k, final, terms)
-            if err:
+            self._finish(k, m, codes, t, send, res)
+            if k in res.out and (err := term_error(k, res.out[k], terms)):
                 res.warnings.append(f"術語未套用：{_short(k)} ｜ {err}")
+
+    def _finish(self, k, masked, codes, translated, send, res):
+        """接回頭尾的控制碼、檢查中間的有沒有少；少了就以控制碼為界分段重翻一次。"""
+        head, body, tail = split_edges(masked)
+        cjk = self.cfg.tgt_lang[:2] in ("zh", "ja")
+        tidy = strip_placeholder_spaces if cjk else (lambda t: t)
+        err = placeholder_error(body, translated)
+        if err:
+            parts = split_placeholders(body)
+            todo = [i for i, p in enumerate(parts) if i % 2 == 0 and needs_translation(p, self.cfg.src_lang)]
+            try:
+                for i, t in zip(todo, send([parts[i] for i in todo]) if todo else ()):
+                    parts[i] = t
+            except (RequestError, TransientError):
+                todo = []  # 分段也翻不成：記為失敗，不能把原文當譯文收下
+            translated = "".join(parts)
+            if not todo or placeholder_error(body, translated) or any(not parts[i].strip() for i in todo):
+                res.failed[k] = err
+                return
+        res.out[k] = unmask(head + tidy(translated) + tail, codes)
 
     # ------------------------------------------------------------ 翻譯：機翻
 
     def _translate_mt(self, batch, res):
-        cjk = self.cfg.tgt_lang[:2] in ("zh", "ja")
+        send = lambda texts: self._call(self.engine.translate_many, texts)  # noqa: E731
+        masked = [mask(k, relevant_terms(self.glossary, [k])) for k in batch]
         if len(batch) > 1:  # 先整批一次送；整批失敗才退回一句一句送，只丟掉有問題的那句（額度用完照常往上報）
-            masked = [mask(k, relevant_terms(self.glossary, [k])) for k in batch]
             try:
-                outs = self._call(self.engine.translate_many, [m for m, _ in masked])
+                outs = send([split_edges(m)[1] for m, _ in masked])
             except (RequestError, TransientError):
                 outs = None
             if outs is not None:
                 for k, (m, codes), t in zip(batch, masked, outs):
-                    err = placeholder_error(m, t)
-                    if err:
-                        res.failed[k] = err
-                    else:
-                        res.out[k] = unmask(strip_placeholder_spaces(t) if cjk else t, codes)
+                    self._finish(k, m, codes, t, send, res)
                 return
-        for k in batch:
+        for k, (m, codes) in zip(batch, masked):
             if self.halt.is_set():
                 return
-            m, codes = mask(k, relevant_terms(self.glossary, [k]))
             try:
-                t = self._call(self.engine.translate, m)
+                t = send([split_edges(m)[1]])[0]
             except RequestError as e:
                 res.failed[k] = str(e)
                 continue
-            err = placeholder_error(m, t)
-            if err:
-                res.failed[k] = err
-                continue
-            res.out[k] = unmask(strip_placeholder_spaces(t) if cjk else t, codes)
+            self._finish(k, m, codes, t, send, res)
 
     def _translate_batch(self, batch, context):
         res = BatchResult()

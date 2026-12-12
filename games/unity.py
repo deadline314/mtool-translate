@@ -2,6 +2,7 @@
 
 Mono 裝 BepInEx 5、IL2CPP 裝 BepInEx 6（bleeding edge）；依 Unity 版本放中文 TextMeshPro 字型。
 已經用任何方式（BepInEx、MelonLoader、ReiPatcher）裝過 XUnity 的遊戲視為已安裝，不重複安裝。
+有給 translate 時把遊戲資料裡的文字先整批翻好（見 unity_text.py）；沒抽到的由 XUnity 在遊戲中翻，翻譯中心沒開就用 Google。
 """
 import os
 import re
@@ -9,6 +10,9 @@ import shutil
 import struct
 import zipfile
 
+from translator import read_json
+
+from . import unity_text
 from .base import Adapter, InstallError, cache_dir, download, exists, listdir
 
 PACKAGES = {
@@ -24,6 +28,7 @@ PACKAGES = {
              "TMP_Font_AssetBundles_2026-12-01.7z",
 }
 SERVER_URL = "http://127.0.0.1:6000/translate"
+TRANSLATION_FILE = "mtt_translation.json"     # 預翻結果，放在 BepInEx（或 AutoTranslator）資料夾
 
 CONFIG = """[Service]
 Endpoint=CustomTranslate
@@ -155,7 +160,8 @@ def install(folder, info, lang="zh-TW", url=SERVER_URL, log=print):
         src = font_file(name, log) if name else ""
         if src:
             shutil.copy2(src, os.path.join(folder, name))
-            tmp_font = f"FallbackFontTextMeshPro={name}"
+            # 兩個都設：只設備援的話缺字才換字型，同一行混兩種字型會忽大忽小
+            tmp_font = f"FallbackFontTextMeshPro={name}\nOverrideFontTextMeshPro={name}"
         cfg = os.path.join(folder, "BepInEx", "config", "AutoTranslatorConfig.ini")
         os.makedirs(os.path.dirname(cfg), exist_ok=True)
         with open(cfg, "w", encoding="utf-8") as f:
@@ -170,8 +176,71 @@ def install(folder, info, lang="zh-TW", url=SERVER_URL, log=print):
            ("，沿用原有 BepInEx" if has_core else "") + (f"，字型 {name}" if src else "") + "）"
 
 
+def xunity_config(folder):
+    """XUnity 的設定檔：BepInEx 版與 ReiPatcher 版位置不同；還沒產生時回傳 None。"""
+    for parts in (("BepInEx", "config", "AutoTranslatorConfig.ini"), ("AutoTranslator", "Config.ini")):
+        if exists(folder, *parts):
+            return os.path.join(folder, *parts)
+    return None
+
+
+def _setting(text, key):
+    m = re.search(rf"^{key}=(.*)$", text, re.M)
+    return m.group(1).strip() if m else ""
+
+
+def _put(text, key, value, after):
+    """設定 key=value：有這一行就改，沒有就加在 after 那一行下面（同一個區段）。"""
+    if re.search(rf"^{key}=", text, re.M):
+        return re.sub(rf"^{key}=.*$", lambda _: f"{key}={value}", text, flags=re.M)
+    return re.sub(rf"^{after}=.*$", lambda m: f"{m.group()}\n{key}={value}", text, count=1, flags=re.M)
+
+
+def repair_config(path, il2cpp):
+    """以前裝的設定補正：翻譯中心沒開也要能翻、字型統一、IL2CPP 不能換介面字型。只動接到翻譯中心的設定，別人自訂的不碰。"""
+    with open(path, encoding="utf-8-sig") as f:
+        old = text = f.read()
+    if _setting(text, "Endpoint") != "CustomTranslate" or SERVER_URL not in text:
+        return False
+    if not _setting(text, "FallbackEndpoint"):
+        text = _put(text, "FallbackEndpoint", "GoogleTranslateV2", after="Endpoint")
+    tmp_font = _setting(text, "FallbackFontTextMeshPro")
+    if tmp_font and not _setting(text, "OverrideFontTextMeshPro"):
+        text = _put(text, "OverrideFontTextMeshPro", tmp_font, after="FallbackFontTextMeshPro")
+    text = re.sub(r"^Language=zh[ \t]*$", "Language=zh-TW", text, flags=re.M)      # Google 不認得 zh
+    if il2cpp:
+        text = re.sub(r"^OverrideFont=Microsoft JhengHei[ \t]*$", "OverrideFont=", text, flags=re.M)
+    if text == old:
+        return False
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return True
+
+
+def pretranslate(folder, translate, log=print):
+    """抽出遊戲資料裡的日文整批翻好，寫成 XUnity 的翻譯檔：句子一出現就是中文。回傳說明。"""
+    cfg = xunity_config(folder)
+    if not cfg:
+        return ""
+    found = list(dict.fromkeys(unity_text.strings(folder)))
+    todo = unity_text.lines(found)
+    if not todo:
+        return "，資料裡找不到可預翻的文字（遊戲中即時翻譯）"
+    log(f"共 {len(todo):,} 行文字")
+    with open(cfg, encoding="utf-8-sig") as f:
+        lang = _setting(f.read(), "Language") or "zh-TW"
+    base = os.path.join(folder, "AutoTranslator" if os.path.basename(cfg) == "Config.ini" else "BepInEx")
+    store = os.path.join(base, TRANSLATION_FILE)
+    result = translate(todo, store, log)
+    n = unity_text.write_xunity(os.path.join(base, "Translation", lang, "Text", "mtt_pretranslated.txt"), found, read_json(store))
+    if result.get("stopped"):
+        raise InstallError("翻譯中斷了；已翻好的存著，下次會接著翻")
+    return f"，預先翻好 {n:,} 條"
+
+
 class UnityAdapter(Adapter):
     id, name = "unity", "Unity"
+    needs_translator = True
 
     def detect(self, folder):
         return detect(folder)
@@ -188,5 +257,12 @@ class UnityAdapter(Adapter):
             return "32 位元 IL2CPP 的 Unity 遊戲還沒支援，改用 LunaTranslator 的畫面辨識"
         return None
 
-    def install(self, game, log=print):
-        return install(game.root, game.info, log=log)
+    def install(self, game, log=print, translate=None):
+        msg = install(game.root, game.info, log=log)
+        try:
+            cfg = xunity_config(game.root)
+            if cfg and repair_config(cfg, game.info["il2cpp"]):
+                msg += "，已補正舊設定"
+            return msg + (pretranslate(game.root, translate, log) if translate else "")
+        except OSError as e:
+            raise InstallError(f"寫入遊戲資料夾失敗（遊戲開著或沒有權限？）：{e}") from e

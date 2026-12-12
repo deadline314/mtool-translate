@@ -50,6 +50,10 @@ class HubTest(unittest.TestCase):
     def test_detected_game_is_auto_installed_then_ready_after_exit(self):
         exe, web = fake_rpgmaker(os.path.join(self.d, "MyGame"))
         game = games.find_game(exe)
+        for attr, v in (("install_while_running", True), ("needs_translator", False)):  # 像 Unity：開著也能裝
+            p = mock.patch.object(type(game.adapter), attr, v)
+            p.start()
+            self.addCleanup(p.stop)
         self.hub.q.put(("game_start", 42, exe, game))
         self.wait(lambda: self.hub.entries.get(game.root) and self.hub.entries[game.root].status == games.NEEDS_RESTART)
         self.assertTrue(game.adapter.is_installed(game))

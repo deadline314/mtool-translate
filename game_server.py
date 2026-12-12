@@ -12,7 +12,7 @@ import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -77,22 +77,31 @@ def chain_steps(settings, on_log=print):
     m = local_model.MODEL_BY_ID.get(s["local_model"]) if s["auto_chain"] else None
     if m:
         steps.append((m.name, lambda: Job(local_model.make_engine(m, s["tgt_lang"], on_log, s["model_dir"]),
-                                          _config(s, local_model.PARALLEL, m.batch), _glossary(s))))
+                                          replace(_config(s, local_model.PARALLEL, m.batch),
+                                                  max_batch_chars=local_model.MAX_BATCH_CHARS), _glossary(s))))
     return steps
 
 
-def translate_with_fallback(settings, entries, out_path, on_log=print, on_start=None, on_end=None):
+def stop_local():
+    """關掉本地模型，釋放顯示記憶體；沒用過就什麼都不做。"""
+    if "local_model" in sys.modules:
+        sys.modules["local_model"].SERVER.stop()
+
+
+def translate_with_fallback(settings, entries, out_path, on_log=print, on_start=None, on_end=None, glossary=None,
+                            keep_local=False):
     """整批翻譯（WOLF 安裝用）：照 chain_steps 順序接力。
     額度用完、被擋、金鑰失效 → 換下一個接著翻（已翻好的存在 out_path，不重翻）；
-    有沒翻成的行（例如控制碼被弄丟）也交給下一個重翻。on_start/on_end(job)：讓呼叫端登記，關閉時能停下。"""
+    有沒翻成的行（例如控制碼被弄丟）也交給下一個重翻。on_start/on_end(job)：讓呼叫端登記，關閉時能停下。glossary：這款遊戲的人名譯名。
+    keep_local：本地模型翻完不關（連續翻很多款時省下重新載入的時間），由呼叫端關。"""
     try:
-        return _run_chain(chain_steps(settings, on_log), entries, out_path, on_log, on_start, on_end)
+        return _run_chain(chain_steps(settings, on_log), entries, out_path, on_log, on_start, on_end, glossary or {})
     finally:
-        if "local_model" in sys.modules:  # 翻完就關本地模型，釋放顯示記憶體
-            sys.modules["local_model"].SERVER.stop()
+        if not keep_local:
+            stop_local()
 
 
-def _run_chain(steps, entries, out_path, on_log, on_start, on_end):
+def _run_chain(steps, entries, out_path, on_log, on_start, on_end, glossary):
     result, last_err = None, None
     for name, make in steps:
         try:
@@ -102,6 +111,7 @@ def _run_chain(steps, entries, out_path, on_log, on_start, on_end):
             last_err = e
             continue
         job.on_log = on_log
+        job.glossary = {**glossary, **job.glossary}  # 使用者自己的術語表優先
         if on_start:
             on_start(job)
         on_log(f"使用 {name} 翻譯")

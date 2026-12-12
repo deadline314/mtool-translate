@@ -54,6 +54,19 @@ def unmask(text, codes):
     return PH_RE.sub(sub, text)
 
 
+_EDGES_RE = re.compile(r"((?:\s|\[\[\d+\]\])*)(.*?)((?:\s|\[\[\d+\]\])*)", re.S)
+
+
+def split_edges(masked):
+    """(開頭的佔位符與空白, 中間, 結尾的佔位符與空白)。頭尾不用送去翻：模型最常弄丟的就是句首的控制碼。"""
+    return _EDGES_RE.fullmatch(masked).groups()
+
+
+def split_placeholders(masked):
+    """以佔位符為界切開：偶數格是文字、奇數格是佔位符。"""
+    return re.split(r"(\[\[\d+\]\])", masked)
+
+
 def strip_placeholder_spaces(text):
     """機翻常在佔位符兩側塞空白，中日文不需要。"""
     return _PH_SPACES_RE.sub(r"\1", text)

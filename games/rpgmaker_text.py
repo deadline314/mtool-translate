@@ -1,0 +1,160 @@
+"""從 RPG Maker MV/MZ 的 data/*.json 與 plugins.js 抽出畫面上會出現的文字（逐行、去重），給整批預翻用。
+
+譯文只在「顯示時」替換（mtt_translate.js），遊戲資料本身不改，所以多抽幾句只是多翻、不會弄壞遊戲；
+寧可多抽。以行為單位：外掛查不到整段時會逐行組合。
+"""
+import glob
+import json
+import os
+import re
+
+from translator import read_json
+from translator.text import needs_translation
+
+from .names import KANA, NAME_TAG
+
+NAME_FIELDS = ("name", "nickname", "profile", "description", "message1", "message2", "message3", "message4")
+DB_FILES = {"Actors", "Classes", "Skills", "Items", "Weapons", "Armors", "Enemies", "States"}
+SKIP_FILES = {"Animations", "Tilesets", "MapInfos"}     # 只有編輯器看得到的名稱
+SYSTEM_FIELDS = ("gameTitle", "currencyUnit", "terms", "elements", "skillTypes", "weaponTypes", "armorTypes", "equipTypes")
+MAP_FILE = re.compile(r"^Map\d+$")
+STRING_LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'|`((?:[^`\\]|\\.)*)`')
+NOT_TEXT = re.compile(r"\.(png|jpe?g|webp|ogg|m4a|wav|mp3|mp4|webm|json|js|csv|txt|ttf|otf|woff2?)\s*$", re.I)
+MAX_LINE = 400            # 比這長的多半是程式或資料，不是台詞
+
+SPEAKER, CHOICES, TEXT, SCROLL_TEXT = 101, 102, 401, 405
+SET_NAME, SET_NICKNAME, SET_PROFILE = 320, 324, 325
+VARIABLE, SCRIPT, SCRIPT_MORE, PLUGIN_MV, PLUGIN_MZ = 122, 355, 655, 356, 357
+
+
+def nested_strings(v):
+    """任意巢狀資料裡的字串；外掛參數常把 JSON 再包成字串，一併拆開。"""
+    if isinstance(v, str):
+        if v[:1] in "[{\"" and v[-1:] in "]}\"" and len(v) > 1:
+            try:
+                yield from nested_strings(json.loads(v))
+                return
+            except ValueError:
+                pass
+        yield v
+    elif isinstance(v, dict):
+        for x in v.values():
+            yield from nested_strings(x)
+    elif isinstance(v, list):
+        for x in v:
+            yield from nested_strings(x)
+
+
+def _literals(code):
+    for m in STRING_LITERAL.finditer(code):
+        yield next(g for g in m.groups() if g is not None).replace("\\n", "\n").replace("\\\\", "\\")
+
+
+def _command(c):
+    code, p = c["code"], c["parameters"]
+    if code in (TEXT, SCROLL_TEXT):
+        yield from p[:1]
+    elif code == SPEAKER:
+        yield from p[4:5]
+    elif code == CHOICES:
+        yield from p[0] if p and isinstance(p[0], list) else ()
+    elif code in (SET_NAME, SET_NICKNAME, SET_PROFILE):
+        yield from p[1:2]
+
+
+def _loose_command(c):
+    """程式與外掛指令裡的字串：有假名才收（其他多半是檔名、代號）。"""
+    code, p = c["code"], c["parameters"]
+    if code in (SCRIPT, SCRIPT_MORE) and p and isinstance(p[0], str):
+        yield from _literals(p[0])
+    elif code == VARIABLE and len(p) > 4 and isinstance(p[4], str):
+        yield from _literals(p[4])
+    elif code == PLUGIN_MV and p and isinstance(p[0], str):
+        yield from p[0].split(" ")[1:]
+    elif code == PLUGIN_MZ and len(p) > 3:
+        yield from nested_strings(p[3])
+
+
+def _commands(v):
+    if isinstance(v, dict):
+        if isinstance(v.get("code"), int) and isinstance(v.get("parameters"), list):
+            yield v
+        else:
+            for x in v.values():
+                yield from _commands(x)
+    elif isinstance(v, list):
+        for x in v:
+            yield from _commands(x)
+
+
+def _document(name, doc):
+    """(字串, 是否確定是畫面文字)"""
+    if name in DB_FILES and isinstance(doc, list):
+        for row in doc:
+            if isinstance(row, dict):
+                for f in NAME_FIELDS:
+                    yield row.get(f), True
+    elif name == "System" and isinstance(doc, dict):
+        for f in SYSTEM_FIELDS:
+            for s in nested_strings(doc.get(f)):
+                yield s, True
+    elif MAP_FILE.match(name) or name in ("CommonEvents", "Troops"):
+        if isinstance(doc, dict):
+            yield doc.get("displayName"), True
+        for c in _commands(doc):
+            for s in _command(c):
+                yield s, True
+            for s in _loose_command(c):
+                yield s, False
+    else:                               # 外掛自己的資料檔
+        for s in nested_strings(doc):
+            yield s, False
+
+
+def _documents(web):
+    for path in sorted(glob.glob(os.path.join(glob.escape(web), "data", "*.json"))):
+        name = os.path.splitext(os.path.basename(path))[0]
+        if name in SKIP_FILES:
+            continue
+        try:
+            yield name, read_json(path)
+        except (OSError, ValueError, RecursionError):
+            continue
+
+
+def names(web):
+    """人名：角色表、對話的說話者、對話框名牌（去重）。"""
+    found = {}
+    for name, doc in _documents(web):
+        if name == "Actors" and isinstance(doc, list):
+            got = [a.get("name") for a in doc if isinstance(a, dict)]
+        else:
+            got = []
+            for c in _commands(doc):
+                for s in _command(c) if c["code"] in (SPEAKER, TEXT) else ():
+                    if isinstance(s, str):
+                        got += [s] if c["code"] == SPEAKER else NAME_TAG.findall(s)
+        found.update((s.strip(), None) for s in got if isinstance(s, str) and s.strip())
+    return list(found)
+
+
+def lines(web, plugins=()):
+    """要翻的每一行（去頭尾空白、去重、照出現順序）。讀不懂的檔案跳過：那些字遊戲中會照常顯示原文。"""
+    seen = {}
+
+    def add(s, sure):
+        if not isinstance(s, str) or (not sure and (not KANA.search(s) or NOT_TEXT.search(s))):
+            return
+        for line in s.splitlines():
+            line = line.strip()
+            if len(line) >= 2 and len(line) <= MAX_LINE and needs_translation(line, "ja"):
+                seen.setdefault(line, None)
+
+    for name, doc in _documents(web):
+        for s, sure in _document(name, doc):
+            add(s, sure)
+    for p in plugins:
+        if isinstance(p, dict) and p.get("status"):
+            for s in nested_strings(p.get("parameters")):
+                add(s, False)
+    return list(seen)
