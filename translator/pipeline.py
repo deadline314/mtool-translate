@@ -16,7 +16,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 
 from .engines import ChatEngine, LineEngine
-from .errors import Cancelled, FatalError, RateLimitError, RequestError, TranslatorError, TransientError
+from .errors import Cancelled, FatalError, RateLimitError, RequestError, TranslatorError, TransientError, TruncatedError
 from .formats import MTOOL_JSON
 from .text import (LANGS, can_vanish, kana_left, mask, needs_translation, normalize_glossary, parse_json_reply,
                    placeholder_error, relevant_terms, split_edges, split_placeholders, strip_placeholder_spaces,
@@ -184,6 +184,8 @@ class Job:
                 self.on_log(f"{e}；{delay:.0f} 秒後重試（{attempt + 1}/{cfg.retries}）")
                 if self.halt.wait(delay):
                     raise Cancelled("已停止")
+            except TruncatedError:
+                raise
             except RequestError as e:
                 with self._lock:
                     self._request_errors += 1

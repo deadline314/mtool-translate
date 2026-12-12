@@ -16,7 +16,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 
-from .errors import FatalError, RateLimitError, RequestError, TransientError
+from .errors import FatalError, RateLimitError, RequestError, TransientError, TruncatedError
 
 
 class Engine:
@@ -129,7 +129,7 @@ class OpenAICompatEngine(ChatEngine):
         except (KeyError, IndexError, TypeError, AttributeError):
             raise TransientError(f"回應格式不對：{str(r)[:200]}")
         if choice.get("finish_reason") == "length":
-            raise RequestError("輸出超過模型長度上限被截斷")
+            raise TruncatedError("輸出超過模型長度上限被截斷")
         if choice.get("finish_reason") == "content_filter":
             raise RequestError("內容被服務的安全過濾擋下")
         return text
@@ -159,7 +159,7 @@ class OllamaEngine(ChatEngine):
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         }, timeout=self.timeout)
         if r.get("done_reason") == "length":
-            raise RequestError("輸出超過模型長度上限被截斷")
+            raise TruncatedError("輸出超過模型長度上限被截斷")
         try:
             return r["message"]["content"] or ""
         except (KeyError, TypeError):
@@ -294,7 +294,7 @@ class ClaudeEngine(ChatEngine):
         if r.stop_reason == "refusal":
             raise RequestError("模型拒絕翻譯這段內容")
         if r.stop_reason == "max_tokens":
-            raise RequestError("輸出超過長度上限被截斷")
+            raise TruncatedError("輸出超過長度上限被截斷")
         return "".join(b.text for b in r.content if b.type == "text")
 
     def list_models(self):

@@ -10,7 +10,7 @@ from unittest import mock
 
 from translator import formats
 from translator.engines import ChatEngine, LineEngine, MTEngine
-from translator.errors import FatalError, RateLimitError, RequestError, TransientError
+from translator.errors import FatalError, RateLimitError, RequestError, TransientError, TruncatedError
 from translator.pipeline import Job, JobConfig
 
 logging.disable(logging.CRITICAL)  # 測試會故意製造錯誤，不需要印出日誌
@@ -159,6 +159,18 @@ class PipelineTest(unittest.TestCase):
             Run(Rejects(), cfg(workers=1, batch_size=8, max_request_errors=5)).translate(
                 [f"テスト{i}" for i in range(40)], self.out)
         self.assertIn("連續 5 次請求都被拒絕", str(cm.exception))
+
+    def test_endless_lines_do_not_abort_the_job(self):
+        """一批裡很多句都講不完：只丟掉那幾句，其他照翻（不能當成設定錯誤整個中止）。"""
+        class Endless(ChatEngine):
+            def complete(self, s, u):
+                todo = json.loads(u.split("【待翻譯】\n", 1)[1])
+                if any("ああ" in v for v in todo.values()):
+                    raise TruncatedError("輸出超過模型長度上限被截斷")
+                return json.dumps({i: fake_translate(v) for i, v in todo.items()}, ensure_ascii=False)
+        lines = [f"ああ{i}" for i in range(7)] + ["テスト"]
+        r = Run(Endless(), cfg(workers=1, batch_size=8, max_request_errors=5)).translate(lines, self.out)
+        self.assertEqual((r["done"], r["failed"]), (8, 7))
 
     def test_persistent_rate_limit_stops_job(self):
         class Limited(ChatEngine):

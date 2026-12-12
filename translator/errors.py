@@ -17,6 +17,10 @@ class RequestError(TranslatorError):
     """這次請求的內容有問題（太長、被拒絕、輸出被截斷）。換小一點的批次可能就會成功。"""
 
 
+class TruncatedError(RequestError):
+    """模型有回應，只是這句一直講不完（喘息、重複的字很常見）。是句子的問題，不代表設定有錯。"""
+
+
 class TransientError(TranslatorError):
     """暫時性錯誤（網路、伺服器忙、限流）。等一下重試。"""
 
