@@ -430,7 +430,7 @@ class Job:
             source = list(parts)
             todo = [i for i, p in enumerate(parts) if i % 2 == 0 and needs_translation(p, self.cfg.src_lang)]
             try:
-                for i, t in zip(todo, send([parts[i] for i in todo]) if todo else ()):
+                for i, t in zip(todo, self._send_parts([parts[i] for i in todo], send)):
                     parts[i] = t
             except (RequestError, TransientError):
                 todo = []  # 分段也翻不成：記為失敗，不能把原文當譯文收下
@@ -440,6 +440,16 @@ class Job:
                 res.failed[k] = err
                 return
         res.out[k] = unmask(head + tidy(translated) + tail, codes)
+
+    @staticmethod
+    def _send_parts(parts, send):
+        """一句切成的幾段一起送；被退回（短助詞常讓模型少回一行）就一段一段送。"""
+        try:
+            return send(parts) if parts else []
+        except RequestError:
+            if len(parts) == 1:
+                raise
+            return [send([p])[0] for p in parts]
 
     # ------------------------------------------------------------ 翻譯：機翻
 

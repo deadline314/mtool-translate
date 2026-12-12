@@ -283,6 +283,15 @@ class OtherEnginesTest(unittest.TestCase):
         r.translate(src, self.out)
         self.assertEqual(formats.read_json(self.out), {src[0]: "是\\C[1]\\C[0]愛麗絲", src[1]: src[1]})
 
+    def test_parts_are_sent_one_by_one_when_line_count_is_off(self):
+        class Skips(LineEngine):        # 弄丟佔位符；多行裡夾著助詞就少回一行
+            def translate_lines(self, texts, terms):
+                if len(texts) > 1 and "を" in texts:
+                    raise RequestError("行數對不上")
+                return ["" if t == "を" else re.sub(r"\[\[\d+\]\]", "", fake_translate(t)) for t in texts]
+        Run(Skips(), cfg(workers=1, batch_size=5, retries=0)).translate(["はい\\C[1]を\\C[0]アリス"], self.out)
+        self.assertEqual(formats.read_json(self.out), {"はい\\C[1]を\\C[0]アリス": "是\\C[1]\\C[0]愛麗絲"})
+
     def test_leftover_japanese_is_retried_alone(self):
         class Sloppy(LineEngine):       # 整批送會偷懶留日文，單獨送才翻好；「あっ」怎麼翻都一樣
             def translate_lines(self, texts, terms):
