@@ -103,7 +103,7 @@ class DetectTest(TempDirTest):
         self.assertEqual(unity.font_for("5.6.7f1"), "arialuni_sdf-u55to2017")
         self.assertEqual(unity.font_for("2020.3.1f1"), "arialuni_sdf_u2019")
         self.assertEqual(unity.font_for("2022.3.34f1"), "arialuni_sdf_u2022")
-        self.assertEqual(unity.font_for("6000.0.31f1"), "arialuni_sdf_u6000")
+        self.assertEqual(unity.font_for("6000.0.31f1"), "")        # 改用字型外掛
         self.assertEqual(unity.font_for(""), "")
 
 
@@ -130,6 +130,22 @@ class UnityInstallTest(TempDirTest):
                     unity.install(d, unity.detect(d))
                 with open(os.path.join(d, "BepInEx", "config", "AutoTranslatorConfig.ini"), encoding="utf-8") as f:
                     self.assertEqual("OverrideFont=" in f.read(), not il2cpp)
+
+    def test_unity6_drops_font_bundles(self):
+        """Unity 6 的字型包缺繁體字，舊設定要清掉；使用者自己換的字型不碰。"""
+        cfg = os.path.join(self.d, "c.ini")
+        touch(cfg, (f"Endpoint=CustomTranslate\nFallbackEndpoint=G\nUrl={unity.SERVER_URL}\nOverrideFont=\n"
+                    "FallbackFontTextMeshPro=my_font\nOverrideFontTextMeshPro=arialuni_sdf_u6000\n").encode())
+        self.assertTrue(unity.repair_config(cfg, True, "6000.0.31f1"))
+        with open(cfg, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("FallbackFontTextMeshPro=my_font\nOverrideFontTextMeshPro=\n", text)
+        self.assertFalse(unity.repair_config(cfg, True, "6000.0.31f1"))
+
+    def test_font_plugin_failure_does_not_block_install(self):
+        logs = []
+        self.assertFalse(unity.install_system_font(self.d, True, logs.append))      # 沒有 BepInEx
+        self.assertIn("跳過", logs[0])
 
     def unity_with_text(self, *texts):
         exe = fake_unity(self.d, il2cpp=True)
@@ -161,6 +177,7 @@ class UnityInstallTest(TempDirTest):
         self.assertIn("Language=zh-TW", text)
         self.assertNotIn("JhengHei", text)
         self.assertIn("OverrideFontTextMeshPro=sdf\n", text)       # 整段同一個字型，大小才一致
+        self.assertIn("FallbackFontTextMeshPro=\n", text)          # 同一包載入兩次會失敗
         with open(os.path.join(self.d, "BepInEx", "Translation", "zh-TW", "Text", "mtt_pretranslated.txt"),
                   encoding="utf-8-sig") as f:
             got = f.read().splitlines()

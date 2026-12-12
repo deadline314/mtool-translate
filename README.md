@@ -78,7 +78,7 @@ python app.py
 
 | 引擎 | 做法 |
 |---|---|
-| Unity（Mono / IL2CPP） | 裝 BepInEx + [XUnity.AutoTranslator](https://github.com/bbepis/XUnity.AutoTranslator)，並依 Unity 版本放中文字型。接著從遊戲資料檔抽出文字整批翻好，句子一出現就是中文；抽不到的由 XUnity 在遊戲中即時翻。已經用任何方式裝過 XUnity 的遊戲不重複安裝，只補預翻與設定 |
+| Unity（Mono / IL2CPP） | 裝 BepInEx + [XUnity.AutoTranslator](https://github.com/bbepis/XUnity.AutoTranslator)，並依 Unity 版本放中文字型（Unity 6 改裝字型外掛，缺字用微軟正黑體補）。接著從遊戲資料檔抽出文字整批翻好，句子一出現就是中文；抽不到的由 XUnity 在遊戲中即時翻。已經用任何方式裝過 XUnity 的遊戲不重複安裝，只補預翻與設定 |
 | RPG Maker MV / MZ | 在遊戲裡裝 `MTT_Translate.js` 外掛，文字顯示時換成譯文，字型統一成微軟正黑體（外掛參數「字型」填 `none` 可關）。遊戲關掉後會把整款文字先翻好；遊戲資料夾裡的 MTool 翻譯檔會一併匯入（簡體自動轉成台灣用語繁體）。原本的 `plugins.js` 備份成 `plugins.js.mtt-backup` |
 | WOLF RPG Editor 3.x（含 Pro 3.2 前後） | 遊戲關掉後，用 [UberWolf](https://github.com/Sinflower/UberWolf) 解開文字封包、[WolfTL](https://github.com/Sinflower/WolfTL) 抽出文字，整個遊戲翻好後寫回、字型換成微軟正黑體。遊戲資料夾裡 MTool 的翻譯檔會逐行沿用。原封包改名成 `*.wolf.mtt-backup`，按「還原原版」可復原 |
 | RPG Maker XP/VX/VX Ace、WOLF 2.x 與新版 WOLF Pro（3.5 以後）、吉里吉里、TyranoScript、Pixel Game Maker MV、Ren'Py、Godot | 不能自動翻：提示改用 MTool |

@@ -97,6 +97,7 @@ def build(onefile=False, skip_tests=False, app="translator"):
            "--onefile" if onefile else "--onedir",
            "--name", name, "--icon", ICON, "--add-data", f"{ICON}{os.pathsep}assets",
            "--add-data", f"{os.path.join(ROOT, 'games', 'mtt_translate.js')}{os.pathsep}games",
+           "--add-data", f"{os.path.join(ROOT, 'games', 'mtt_font.cs')}{os.pathsep}games",
            "--hidden-import", "lz4.block", "--collect-all", "opencc",  # 簡轉繁的字典檔與原生程式庫
            "--distpath", DIST, "--workpath", WORK, "--specpath", WORK]
     for m in EXCLUDES:

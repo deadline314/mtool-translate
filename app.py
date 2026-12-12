@@ -905,9 +905,10 @@ def _hub_check():
     import hub  # noqa: F401
     import local_model  # noqa: F401
     import service_picker  # noqa: F401
-    plugin = resource_path(os.path.join("games", "mtt_translate.js"))
-    if not os.path.exists(plugin):
-        raise FileNotFoundError(plugin)
+    for name in ("mtt_translate.js", "mtt_font.cs"):
+        plugin = resource_path(os.path.join("games", name))
+        if not os.path.exists(plugin):
+            raise FileNotFoundError(plugin)
     return f"支援 {sum(a.supported for a in games.ADAPTERS)} 種引擎自動翻譯，可辨識 {len(games.ADAPTERS)} 種"
 
 

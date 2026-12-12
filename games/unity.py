@@ -1,6 +1,6 @@
 """Unity：裝 BepInEx + XUnity.AutoTranslator，翻譯送到遊戲翻譯伺服器（CustomTranslate）。
 
-Mono 裝 BepInEx 5、IL2CPP 裝 BepInEx 6（bleeding edge）；依 Unity 版本放中文 TextMeshPro 字型。
+Mono 裝 BepInEx 5、IL2CPP 裝 BepInEx 6（bleeding edge）；依 Unity 版本放中文 TextMeshPro 字型，Unity 6 改裝字型外掛（mtt_font.cs）。
 已經用任何方式（BepInEx、MelonLoader、ReiPatcher）裝過 XUnity 的遊戲視為已安裝，不重複安裝。
 有給 translate 時把遊戲資料裡的文字先整批翻好（見 unity_text.py）；沒抽到的由 XUnity 在遊戲中翻，翻譯中心沒開就用 Google。
 """
@@ -8,8 +8,10 @@ import os
 import re
 import shutil
 import struct
+import subprocess
 import zipfile
 
+from runtime import resource_path
 from translator import read_json
 
 from . import unity_text
@@ -28,6 +30,7 @@ PACKAGES = {
              "TMP_Font_AssetBundles_2026-12-01.7z",
 }
 SERVER_URL = "http://127.0.0.1:6000/translate"
+FONT_PLUGIN = "MTT_Font.dll"
 TRANSLATION_FILE = "mtt_translation.json"     # 預翻結果，放在 BepInEx（或 AutoTranslator）資料夾
 
 CONFIG = """[Service]
@@ -99,9 +102,49 @@ def font_for(version):
         return "arialuni_sdf_u2021"
     if major in (2022, 2023):
         return "arialuni_sdf_u2022"
-    if major >= 6000:
-        return "arialuni_sdf_u6000"
-    return ""
+    return ""      # Unity 6 的那包只有簡體字，改用系統字型（install_system_font）
+
+
+def is_unity6(version):
+    return version.startswith("6000.")
+
+
+def _csc():
+    """Windows 內建的 C# 編譯器（.NET Framework 4）。"""
+    net = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Microsoft.NET")
+    paths = (os.path.join(net, d, "v4.0.30319", "csc.exe") for d in ("Framework64", "Framework"))
+    return next(filter(os.path.exists, paths), "")
+
+
+def install_system_font(folder, il2cpp, log=print):
+    """Unity 6：編譯並放入 mtt_font.cs，缺的中文字用微軟正黑體補。做不到就算了，遊戲照常能玩。回傳是否裝好。"""
+    core = os.path.join(folder, "BepInEx", "core")
+    if il2cpp:
+        lib = os.path.join(folder, "dotnet")
+        refs = [os.path.join(core, n) for n in ("BepInEx.Core.dll", "BepInEx.Unity.IL2CPP.dll", "Il2CppInterop.Runtime.dll")]
+        refs += [os.path.join(lib, n) for n in ("System.Private.CoreLib.dll", "System.Runtime.dll", "netstandard.dll")]
+        flags = ["-nostdlib", "-noconfig", "-define:IL2CPP"]
+    else:
+        data = next((d for d in listdir(folder) if d.endswith("_Data") and exists(folder, d, "Managed")), "")
+        lib = os.path.join(folder, data, "Managed")
+        refs = [os.path.join(core, "BepInEx.dll")]
+        refs += [os.path.join(lib, n) for n in ("UnityEngine.dll", "UnityEngine.CoreModule.dll", "netstandard.dll")]
+        flags = []
+    csc, out = _csc(), os.path.join(folder, "BepInEx", "plugins", FONT_PLUGIN)
+    if not csc or not all(map(os.path.exists, refs)):
+        log("缺少編譯字型外掛要的檔案，跳過（缺字可能顯示成方框）")
+        return False
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    try:
+        r = subprocess.run([csc, "-nologo", "-target:library", "-optimize", "-out:" + out, *flags, *("-r:" + p for p in refs),
+                            resource_path(os.path.join("games", "mtt_font.cs"))],
+                           capture_output=True, timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log(f"字型外掛編譯失敗，跳過：{e}")
+        return False
+    if r.returncode:
+        log(f"字型外掛編譯失敗，跳過：{(r.stdout + r.stderr).decode('mbcs', 'replace')[:300]}")
+    return r.returncode == 0
 
 
 def has_xunity(folder):
@@ -160,8 +203,8 @@ def install(folder, info, lang="zh-TW", url=SERVER_URL, log=print):
         src = font_file(name, log) if name else ""
         if src:
             shutil.copy2(src, os.path.join(folder, name))
-            # 兩個都設：只設備援的話缺字才換字型，同一行混兩種字型會忽大忽小
-            tmp_font = f"FallbackFontTextMeshPro={name}\nOverrideFontTextMeshPro={name}"
+            # 整段換字型（只補缺字的話同一行會忽大忽小）。不能同時設成備援：同一包 Unity 不給載入第二次
+            tmp_font = f"OverrideFontTextMeshPro={name}"
         cfg = os.path.join(folder, "BepInEx", "config", "AutoTranslatorConfig.ini")
         os.makedirs(os.path.dirname(cfg), exist_ok=True)
         with open(cfg, "w", encoding="utf-8") as f:
@@ -196,7 +239,7 @@ def _put(text, key, value, after):
     return re.sub(rf"^{after}=.*$", lambda m: f"{m.group()}\n{key}={value}", text, count=1, flags=re.M)
 
 
-def repair_config(path, il2cpp):
+def repair_config(path, il2cpp, version=""):
     """以前裝的設定補正：翻譯中心沒開也要能翻、字型統一、IL2CPP 不能換介面字型。只動接到翻譯中心的設定，別人自訂的不碰。"""
     with open(path, encoding="utf-8-sig") as f:
         old = text = f.read()
@@ -204,9 +247,14 @@ def repair_config(path, il2cpp):
         return False
     if not _setting(text, "FallbackEndpoint"):
         text = _put(text, "FallbackEndpoint", "GoogleTranslateV2", after="Endpoint")
-    tmp_font = _setting(text, "FallbackFontTextMeshPro")
-    if tmp_font and not _setting(text, "OverrideFontTextMeshPro"):
-        text = _put(text, "OverrideFontTextMeshPro", tmp_font, after="FallbackFontTextMeshPro")
+    fallback, override = (_setting(text, k) for k in ("FallbackFontTextMeshPro", "OverrideFontTextMeshPro"))
+    if is_unity6(version):      # 字型包在 Unity 6 缺繁體字或讓文字消失，改由字型外掛補
+        for key, value in (("FallbackFontTextMeshPro", fallback), ("OverrideFontTextMeshPro", override)):
+            if value.startswith("arialuni_sdf"):
+                text = _put(text, key, "", after="OverrideFont")
+    elif fallback and override in ("", fallback):
+        text = _put(text, "OverrideFontTextMeshPro", fallback, after="FallbackFontTextMeshPro")
+        text = _put(text, "FallbackFontTextMeshPro", "", after="OverrideFontTextMeshPro")
     text = re.sub(r"^Language=zh[ \t]*$", "Language=zh-TW", text, flags=re.M)      # Google 不認得 zh
     if il2cpp:
         text = re.sub(r"^OverrideFont=Microsoft JhengHei[ \t]*$", "OverrideFont=", text, flags=re.M)
@@ -261,8 +309,10 @@ class UnityAdapter(Adapter):
         msg = install(game.root, game.info, log=log)
         try:
             cfg = xunity_config(game.root)
-            if cfg and repair_config(cfg, game.info["il2cpp"]):
+            if cfg and repair_config(cfg, game.info["il2cpp"], game.info["version"]):
                 msg += "，已補正舊設定"
+            if is_unity6(game.info["version"]) and install_system_font(game.root, game.info["il2cpp"], log):
+                msg += "，缺字用微軟正黑體補"
             return msg + (pretranslate(game.root, translate, log) if translate else "")
         except OSError as e:
             raise InstallError(f"寫入遊戲資料夾失敗（遊戲開著或沒有權限？）：{e}") from e
