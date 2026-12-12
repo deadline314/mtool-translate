@@ -262,6 +262,22 @@ class OtherEnginesTest(unittest.TestCase):
         r.translate(src, self.out)
         self.assertEqual(r.progress[-1].failed, 1)
 
+    def test_particle_between_codes_may_vanish(self):
+        class Model(LineEngine):        # 弄丟佔位符；單獨的助詞翻成空字串
+            def translate_lines(self, texts, terms):
+                return ["" if t in ("を", "いいえ") else re.sub(r"\[\[\d+\]\]", "", fake_translate(t)) for t in texts]
+        src = ["はい\\C[1]を\\C[0]アリス", "はい\\C[1]いいえ\\C[0]アリス"]
+        r = Run(Model(), cfg(workers=1, batch_size=5, retries=0))
+        r.translate(src, self.out)
+        self.assertEqual(formats.read_json(self.out), {src[0]: "是\\C[1]\\C[0]愛麗絲", src[1]: src[1]})
+
+    def test_leftover_japanese_is_retried_alone(self):
+        class Sloppy(LineEngine):       # 整批送會偷懶留日文，單獨送才翻好；「あっ」怎麼翻都一樣
+            def translate_lines(self, texts, terms):
+                return [t if len(texts) > 1 else fake_translate(t) for t in texts]
+        Run(Sloppy(), cfg(workers=1, batch_size=5, retries=0)).translate(["はいア", "いいえア"], self.out)
+        self.assertTrue(all(v.startswith(("是", "否")) for v in formats.read_json(self.out).values()))
+
     def test_mt_partial_batch_kept_on_transient_failure(self):
         class HalfDown(MTEngine):
             def translate(self, text):

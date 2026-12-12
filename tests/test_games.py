@@ -235,7 +235,7 @@ class RPGMakerInstallTest(TempDirTest):
             "Map001": {"displayName": "はじまりの村", "events": [None, {"name": "編集用の名前", "pages": [{"list": [
                 {"code": 101, "parameters": ["face", 0, 0, 2, "アリス"]},
                 {"code": 401, "parameters": ["  こんにちは\\C[2]"]},
-                {"code": 102, "parameters": [["はい", "いいえ"], 1]},
+                {"code": 102, "parameters": [["if(s[1])はい", "いいえen(v[2]>=(3))"], 1]},
                 {"code": 231, "parameters": [1, "立ち絵アリス", 0]},
                 {"code": 355, "parameters": ["$gameVariables.setValue(1, 'ひみつ'); play(\"音.ogg\")"]},
                 {"code": 357, "parameters": ["P", "show", "", {"text": "{\"a\":\"まどの文字\"}"}]}]}]}]},
@@ -249,10 +249,13 @@ class RPGMakerInstallTest(TempDirTest):
 
     def test_text_lines_cover_display_text_only(self):
         self.write_data()
+        touch(os.path.join(self.web, "js", "plugins", "x.js"),
+              "/* 'せつめい' */ // it's コメント\nthis.drawText('じっせき', 0); load(\"え.png\");".encode())
+        touch(os.path.join(self.web, "js", "plugins", "y.js"), "a('オフ')".encode())
         got = rpgmaker_text.lines(self.web, [{"name": "x", "status": True, "parameters": {"t": "[\"ラベル\"]"}},
                                              {"name": "y", "status": False, "parameters": {"t": "オフの外掛"}}])
         self.assertEqual(set(got), {"はじまりの村", "アリス", "こんにちは\\C[2]", "はい", "いいえ", "ひみつ", "まどの文字",
-                                    "薬草", "体力を回復", "する", "テスト", "%1は倒れた！", "ラベル"})
+                                    "薬草", "体力を回復", "する", "テスト", "%1は倒れた！", "ラベル", "じっせき"})
 
     def test_install_translates_everything_before_enabling_plugin(self):
         self.write_data()
@@ -394,6 +397,11 @@ NODE_HARNESS = textwrap.dedent(r"""
         Bitmap.prototype._makeFontNameText = function () { return "28px " + this.fontFace; };
         const TextManager = { message: () => "%1は%2を見つけた！" };
         const DataManager = { onLoad() {} };
+        // 別的外掛在翻譯外掛載入前先抓住原版函式，再覆寫子類別：對話不會經過 Window_Base 的新版
+        const early = Window_Base.prototype.convertEscapeCharacters;
+        Window_Message.prototype.convertEscapeCharacters = function (t) { return "<" + early.call(this, t) + ">"; };
+        window.Window_Base = Window_Base;
+        window.Window_Message = Window_Message;
         Object.assign(global, { Window_Base, Window_Message, Window_Selectable, Scene_Base, Bitmap, TextManager, DataManager });
         eval(fs.readFileSync(file, "utf8"));
 
@@ -413,6 +421,9 @@ NODE_HARNESS = textwrap.dedent(r"""
         out.composed = w.drawText(TextManager.message().replace("%1", "アリス").replace("%2", "くすり"));
         out.hit = w.convertEscapeCharacters("はい");
         out.lines = w.convertEscapeCharacters("はい\nいいえ");
+        out.captured = new Window_Message().convertEscapeCharacters("はい");
+        out.joined = w.drawText("\\C[2]くすり：\\C[0]はい 30");
+        out.joinedMiss = w.drawText("\\C[2]くすり：\\C[0]しらない");
         out.first = w.drawText("こんにちは");               // 先顯示原文、背景送出
         await sleep(150);
         out.later = w.drawText("こんにちは");               // 回來之後就是譯文
@@ -470,6 +481,9 @@ class PluginScriptTest(TempDirTest):
         self.assertEqual((out["skill"]["message1"], out["skill"]["name"]), ("詠唱了！", "ファイア"))  # 名稱不動
         self.assertEqual(out["composed"], "愛麗絲找到了藥！")      # 執行中組出來的句子
         self.assertEqual(out["lines"], "是\n否")                 # 整段沒有但逐行都有
+        self.assertEqual(out["captured"], "<是>")                # 外掛覆寫過的對話視窗也要翻
+        self.assertEqual(out["joined"], "\\C[2]藥：\\C[0]是 30")   # 幾段接起來顯示：分段查
+        self.assertIn("しらない", out["joinedMiss"])              # 有一段查不到就不亂拼
         self.assertEqual((out["first"], out["later"]), ("こんにちは", "譯:こんにちは"))
         self.assertEqual(out["kanjiOnly"], "王国")                # 沒有假名：不送伺服器
         self.assertEqual(out["number"], 123)

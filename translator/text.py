@@ -102,6 +102,20 @@ _SCRIPT_RE = {
 }
 
 
+_KANA_RE = re.compile(r"[ぁ-ゖァ-ヺ]")
+_PARTICLE_RE = re.compile(r"(?:から|まで|って|[をはがにへとでものやねよな])(?:[はものへ])?")
+
+
+def kana_left(text):
+    """譯文裡還剩幾個假名（不算控制碼裡的）。"""
+    return len(_KANA_RE.findall(CODE_RE.sub("", text)))
+
+
+def can_vanish(text):
+    """夾在控制碼中間的助詞（を、には）：翻成中文可以整段不見。"""
+    return bool(_PARTICLE_RE.fullmatch(text.strip()))
+
+
 def needs_translation(text, src_lang):
     plain = CODE_RE.sub("", RUBY_RE.sub(r"\1", text))
     rx = _SCRIPT_RE.get(src_lang)

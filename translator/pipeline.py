@@ -18,8 +18,9 @@ from dataclasses import dataclass, field
 from .engines import ChatEngine, LineEngine
 from .errors import Cancelled, FatalError, RateLimitError, RequestError, TranslatorError, TransientError
 from .formats import MTOOL_JSON
-from .text import (LANGS, mask, needs_translation, normalize_glossary, parse_json_reply, placeholder_error,
-                   relevant_terms, split_edges, split_placeholders, strip_placeholder_spaces, term_error, unmask)
+from .text import (LANGS, can_vanish, kana_left, mask, needs_translation, normalize_glossary, parse_json_reply,
+                   placeholder_error, relevant_terms, split_edges, split_placeholders, strip_placeholder_spaces,
+                   term_error, unmask)
 
 log = logging.getLogger(__name__)
 
@@ -400,8 +401,21 @@ class Job:
             return
         for k, (m, codes), t in zip(batch, masked, outs):
             self._finish(k, m, codes, t, send, res)
+            if len(batch) > 1 and self.cfg.src_lang == "ja" and self.cfg.tgt_lang[:2] == "zh" \
+                    and k in res.out and kana_left(res.out[k]):
+                self._retry_alone(k, res)
             if k in res.out and (err := term_error(k, res.out[k], terms)):
                 res.warnings.append(f"術語未套用：{_short(k)} ｜ {err}")
+
+    def _retry_alone(self, k, res):
+        """譯文還留著日文：單獨再翻一次，比較乾淨才換掉。重翻出錯就維持原本的。"""
+        again = BatchResult()
+        try:
+            self._translate_lines([k], again)
+        except TransientError:
+            return
+        if k in again.out and kana_left(again.out[k]) < kana_left(res.out[k]):
+            res.out[k] = again.out[k]
 
     def _finish(self, k, masked, codes, translated, send, res):
         """接回頭尾的控制碼、檢查中間的有沒有少；少了就以控制碼為界分段重翻一次。"""
@@ -411,6 +425,7 @@ class Job:
         err = placeholder_error(body, translated)
         if err:
             parts = split_placeholders(body)
+            source = list(parts)
             todo = [i for i, p in enumerate(parts) if i % 2 == 0 and needs_translation(p, self.cfg.src_lang)]
             try:
                 for i, t in zip(todo, send([parts[i] for i in todo]) if todo else ()):
@@ -418,7 +433,8 @@ class Job:
             except (RequestError, TransientError):
                 todo = []  # 分段也翻不成：記為失敗，不能把原文當譯文收下
             translated = "".join(parts)
-            if not todo or placeholder_error(body, translated) or any(not parts[i].strip() for i in todo):
+            if not todo or placeholder_error(body, translated) or \
+                    any(not parts[i].strip() and not can_vanish(source[i]) for i in todo):
                 res.failed[k] = err
                 return
         res.out[k] = unmask(head + tidy(translated) + tail, codes)

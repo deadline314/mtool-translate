@@ -83,15 +83,31 @@
         return hit === undefined ? undefined : line.replace(t, function () { return hit; });
     }
 
+    // 遊戲把幾段文字接起來顯示（「\\C[2]報酬：\\C[0]くすり 3」）時整句查不到：以控制碼為界分段查，再不行以數字、括號為界。
+    // 有一段查不到就整句放棄，免得半中半日
+    var SEPARATORS = [/(\\+[A-Za-z]+(?:\[[^\]]*\]|<[^>]*>)?|\\[^A-Za-z])/, /([\s\d:：,.\/／%％+＋\-()（）\[\]【】「」『』・]+)/];
+    function findLine(line) { return KANA.test(line) ? lookupParts(line, 0) : lookupLine(line); }
+    function lookupParts(text, level) {
+        var hit = lookupLine(text);
+        if (hit !== undefined || !KANA.test(text) || outputs[text]) return hit === undefined ? text : hit;
+        if (level === SEPARATORS.length) return undefined;
+        var parts = text.split(SEPARATORS[level]);    // 奇數格是分隔的部分，照原樣留著
+        for (var i = 0; i < parts.length; i += 2) {
+            parts[i] = lookupParts(parts[i], level + 1);
+            if (parts[i] === undefined) return undefined;
+        }
+        return parts.join("");
+    }
+
     // 翻譯檔裡找得到就回傳譯文；整段沒有但每一行都有就逐行換；找不到回傳 undefined
     function lookup(text) {
-        var hit = lookupLine(text);
+        var hit = text.indexOf("\n") < 0 ? findLine(text) : lookupLine(text);
         if (hit !== undefined) return hit;
         if (outputs[text]) return text;
         if (text.indexOf("\n") >= 0) {
             var lines = text.split("\n");
             for (var i = 0; i < lines.length; i++) {
-                var t = lookupLine(lines[i]);
+                var t = findLine(lines[i]);
                 if (t !== undefined) lines[i] = t;
                 else if (CJK.test(lines[i]) && !outputs[lines[i]]) return undefined;
             }
@@ -121,7 +137,7 @@
     // 沒有完整譯文時盡量補：多行的逐行換，再換名稱；名稱換完仍有假名就不換，免得半中半日
     function patch(text) {
         return text.split("\n").map(function (line) {
-            var t = lookupLine(line);
+            var t = findLine(line);
             if (t !== undefined) return t;
             if (!CJK.test(line)) return line;
             var out = line, list = nameList();
@@ -204,14 +220,22 @@
     // ---------------------------------------------------------------- 接到遊戲上
 
     // 對話、說明、選項都會經過 convertEscapeCharacters；選單、名稱、道具走 drawText
-    var convert = Window_Base.prototype.convertEscapeCharacters;
-    Window_Base.prototype.convertEscapeCharacters = function (text) {
-        return convert.call(this, translate(text));
-    };
-    var drawText = Window_Base.prototype.drawText;
-    Window_Base.prototype.drawText = function (text, x, y, maxWidth, align) {
-        return drawText.call(this, translate(text), x, y, maxWidth, align);
-    };
+    // 有的外掛先抓住原版函式再覆寫子類別（常見：Window_Message），只包 Window_Base 會被繞過，所以覆寫過的類別都包
+    function wrapText(proto, key) {
+        if (!Object.prototype.hasOwnProperty.call(proto, key)) return;
+        var original = proto[key];
+        proto[key] = function () {
+            var args = Array.prototype.slice.call(arguments);
+            args[0] = translate(args[0]);
+            return original.apply(this, args);
+        };
+    }
+    Object.getOwnPropertyNames(window).forEach(function (n) {
+        var c = /^Window_/.test(n) ? window[n] : null;
+        if (typeof c !== "function" || !c.prototype) return;
+        wrapText(c.prototype, "convertEscapeCharacters");
+        wrapText(c.prototype, "drawText");
+    });
 
     // \N[1]、\P[1] 在控制碼展開時才填入名字
     ["actorName", "partyMemberName"].forEach(function (key) {

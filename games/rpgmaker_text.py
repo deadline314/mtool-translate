@@ -18,8 +18,12 @@ DB_FILES = {"Actors", "Classes", "Skills", "Items", "Weapons", "Armors", "Enemie
 SKIP_FILES = {"Animations", "Tilesets", "MapInfos"}     # 只有編輯器看得到的名稱
 SYSTEM_FIELDS = ("gameTitle", "currencyUnit", "terms", "elements", "skillTypes", "weaponTypes", "armorTypes", "equipTypes")
 MAP_FILE = re.compile(r"^Map\d+$")
-STRING_LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'|`((?:[^`\\]|\\.)*)`')
+# 程式裡的字串；註解也要認得（但不取），裡面的引號才不會被當成字串開頭
+STRING_LITERAL = re.compile(r'/\*.*?\*/|//[^\n]*|"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'|`((?:[^`\\]|\\.)*)`', re.S)
 NOT_TEXT = re.compile(r"\.(png|jpe?g|webp|ogg|m4a|wav|mp3|mp4|webm|json|js|csv|txt|ttf|otf|woff2?)\s*$", re.I)
+# 選項附的條件「if(s[1])はい」「en(v[2]>=3)いいえ」（ChoiceEX 系外掛）：畫面上只有後面的字
+CHOICE_CONDITION = re.compile(r"\\?(?<![A-Za-z])(?:if|en)\((?:[^()]|\([^()]*\))*\)")
+OWN_PLUGIN = "MTT_Translate"
 MAX_LINE = 400            # 比這長的多半是程式或資料，不是台詞
 
 SPEAKER, CHOICES, TEXT, SCROLL_TEXT = 101, 102, 401, 405
@@ -47,7 +51,9 @@ def nested_strings(v):
 
 def _literals(code):
     for m in STRING_LITERAL.finditer(code):
-        yield next(g for g in m.groups() if g is not None).replace("\\n", "\n").replace("\\\\", "\\")
+        text = next((g for g in m.groups() if g is not None), None)
+        if text:
+            yield text.replace("\\n", "\n").replace("\\\\", "\\")
 
 
 def _command(c):
@@ -57,7 +63,8 @@ def _command(c):
     elif code == SPEAKER:
         yield from p[4:5]
     elif code == CHOICES:
-        yield from p[0] if p and isinstance(p[0], list) else ()
+        for s in p[0] if p and isinstance(p[0], list) else ():
+            yield CHOICE_CONDITION.sub("", s) if isinstance(s, str) else s
     elif code in (SET_NAME, SET_NICKNAME, SET_PROFILE):
         yield from p[1:2]
 
@@ -111,6 +118,15 @@ def _document(name, doc):
             yield s, False
 
 
+def _plugin_code(web, name):
+    """外掛程式裡寫死的字串（自製選單的標題常在這裡）。"""
+    try:
+        with open(os.path.join(web, "js", "plugins", f"{name}.js"), encoding="utf-8-sig", errors="ignore") as f:
+            yield from _literals(f.read())
+    except OSError:
+        return
+
+
 def _documents(web):
     for path in sorted(glob.glob(os.path.join(glob.escape(web), "data", "*.json"))):
         name = os.path.splitext(os.path.basename(path))[0]
@@ -157,4 +173,7 @@ def lines(web, plugins=()):
         if isinstance(p, dict) and p.get("status"):
             for s in nested_strings(p.get("parameters")):
                 add(s, False)
+            if p.get("name") != OWN_PLUGIN:
+                for s in _plugin_code(web, p.get("name")):
+                    add(s, False)
     return list(seen)
