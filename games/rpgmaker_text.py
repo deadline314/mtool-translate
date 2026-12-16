@@ -1,4 +1,4 @@
-"""從 RPG Maker MV/MZ 的 data/*.json 與 plugins.js 抽出畫面上會出現的文字（逐行、去重），給整批預翻用。
+"""從 RPG Maker MV/MZ 的 data/*.json、scenario/*.json、plugins.js 與自製腳本抽出畫面上會出現的文字（逐行、去重），給整批預翻用。
 
 譯文只在「顯示時」替換（mtt_translate.js），遊戲資料本身不改，所以多抽幾句只是多翻、不會弄壞遊戲；
 寧可多抽。以行為單位：外掛查不到整段時會逐行組合。
@@ -23,11 +23,19 @@ STRING_LITERAL = re.compile(r'/\*.*?\*/|//[^\n]*|"((?:[^"\\\n]|\\.)*)"|\'((?:[^\
 NOT_TEXT = re.compile(r"\.(png|jpe?g|webp|ogg|m4a|wav|mp3|mp4|webm|json|js|csv|txt|ttf|otf|woff2?)\s*$", re.I)
 # 選項附的條件「if(s[1])はい」「en(v[2]>=3)いいえ」（ChoiceEX 系外掛）：畫面上只有後面的字
 CHOICE_CONDITION = re.compile(r"\\?(?<![A-Za-z])(?:if|en)\((?:[^()]|\([^()]*\))*\)")
+# index.html 另外載入的自製腳本（引擎本身與函式庫不算），以及腳本裡的資料夾名稱（"Note/"）
+OWN_SCRIPT = re.compile(r'src="(js/(?!(?:rpg|rmmz)_|plugins\.js|main\.js)[^"/]+\.js)"')
+FOLDER = re.compile(r"^[\w-]+/$")
 OWN_PLUGIN = "MTT_Translate"
 MAX_LINE = 400            # 比這長的多半是程式或資料，不是台詞
 
+TEMPLATE_HOLE = re.compile(r"\$\{(?:[^{}]|\{[^{}]*\})*\}")     # 樣板字串填值的地方：「残り${sec}秒」
+
 SPEAKER, CHOICES, TEXT, SCROLL_TEXT = 101, 102, 401, 405
 SET_NAME, SET_NICKNAME, SET_PROFILE = 320, 324, 325
+COMMENT, COMMENT_MORE = 108, 408
+# 外掛從事件註解、備註欄讀來顯示的字：「<ActiveMessage:だれかいる>」「info:いりぐち,40」
+TAG = re.compile(r"<\w+\s*[:：]\s*([^<>]+)>|(?:^|\s)[A-Za-z_]+[:：]([^\s,<>]+)")
 VARIABLE, SCRIPT, SCRIPT_MORE, PLUGIN_MV, PLUGIN_MZ = 122, 355, 655, 356, 357
 
 
@@ -52,8 +60,14 @@ def nested_strings(v):
 def _literals(code):
     for m in STRING_LITERAL.finditer(code):
         text = next((g for g in m.groups() if g is not None), None)
-        if text:
-            yield text.replace("\\n", "\n").replace("\\\\", "\\")
+        for part in TEMPLATE_HOLE.split(text or ""):      # 填了值的整句查不到，分段翻：外掛會以數字為界分段查
+            if part:
+                yield part.replace("\\n", "\n").replace("\\\\", "\\")
+
+
+def _tagged(text):
+    for m in TAG.finditer(text if isinstance(text, str) else ""):
+        yield m.group(1) or m.group(2)
 
 
 def _command(c):
@@ -76,8 +90,12 @@ def _loose_command(c):
         yield from _literals(p[0])
     elif code == VARIABLE and len(p) > 4 and isinstance(p[4], str):
         yield from _literals(p[4])
+    elif code in (COMMENT, COMMENT_MORE):
+        yield from _tagged(p[0] if p else "")
     elif code == PLUGIN_MV and p and isinstance(p[0], str):
-        yield from p[0].split(" ")[1:]
+        yield from re.findall(r'"([^"]+)"', p[0])
+        for arg in p[0].split(" ")[1:]:
+            yield from {arg: None, **dict.fromkeys(arg.split(","))}     # 「はい,いいえ」：選項清單
     elif code == PLUGIN_MZ and len(p) > 3:
         yield from nested_strings(p[3])
 
@@ -101,6 +119,8 @@ def _document(name, doc):
             if isinstance(row, dict):
                 for f in NAME_FIELDS:
                     yield row.get(f), True
+                for s in _tagged(row.get("note")):
+                    yield s, False
     elif name == "System" and isinstance(doc, dict):
         for f in SYSTEM_FIELDS:
             for s in nested_strings(doc.get(f)):
@@ -108,12 +128,18 @@ def _document(name, doc):
     elif MAP_FILE.match(name) or name in ("CommonEvents", "Troops"):
         if isinstance(doc, dict):
             yield doc.get("displayName"), True
+            for e in doc.get("events") or ():
+                for s in _tagged(e.get("note") if isinstance(e, dict) else ""):
+                    yield s, False
         for c in _commands(doc):
             for s in _command(c):
                 yield s, True
             for s in _loose_command(c):
                 yield s, False
-    else:                               # 外掛自己的資料檔
+    else:                               # 外掛自己的資料檔；劇情檔（scenario）裡也是事件指令
+        for c in _commands(doc):
+            for s in _command(c):
+                yield s, True
         for s in nested_strings(doc):
             yield s, False
 
@@ -127,8 +153,26 @@ def _plugin_code(web, name):
         return
 
 
+def _own_scripts(web):
+    """自製腳本裡寫死的字串，加上腳本會讀的文字檔（"Note/" → Note/*.txt）。"""
+    def read(path):
+        try:
+            with open(path, encoding="utf-8-sig", errors="ignore") as f:
+                return f.read()
+        except OSError:
+            return ""
+
+    for src in OWN_SCRIPT.findall(read(os.path.join(web, "index.html"))):
+        for s in _literals(read(os.path.join(web, src))):
+            yield s
+            if FOLDER.match(s):
+                for path in sorted(glob.glob(os.path.join(glob.escape(web), s, "*.txt"))):
+                    yield read(path)
+
+
 def _documents(web):
-    for path in sorted(glob.glob(os.path.join(glob.escape(web), "data", "*.json"))):
+    root = glob.escape(web)
+    for path in sorted(glob.glob(os.path.join(root, "data", "*.json")) + glob.glob(os.path.join(root, "scenario", "*.json"))):
         name = os.path.splitext(os.path.basename(path))[0]
         if name in SKIP_FILES:
             continue
@@ -154,6 +198,17 @@ def names(web):
     return list(found)
 
 
+def _language_file(web, params):
+    """多語言外掛（IAVRA_MasterLocalization）：台詞放在 {lang}.json，地圖裡只有「#{key}」代號。讀預設（第一個）語言的檔。"""
+    path, langs = (params or {}).get("File Path", ""), (params or {}).get("Languages", "")
+    if "{lang}" not in path or not langs.strip():
+        return None
+    try:
+        return read_json(os.path.join(web, path.replace("{lang}", langs.split(",")[0].strip())))
+    except (OSError, ValueError):
+        return None
+
+
 def lines(web, plugins=()):
     """要翻的每一行（去頭尾空白、去重、照出現順序）。讀不懂的檔案跳過：那些字遊戲中會照常顯示原文。"""
     seen = {}
@@ -169,9 +224,14 @@ def lines(web, plugins=()):
     for name, doc in _documents(web):
         for s, sure in _document(name, doc):
             add(s, sure)
+    for s in _own_scripts(web):
+        for line in s.splitlines():
+            add(line, False)
     for p in plugins:
         if isinstance(p, dict) and p.get("status"):
             for s in nested_strings(p.get("parameters")):
+                add(s, False)
+            for s in nested_strings(_language_file(web, p.get("parameters"))):
                 add(s, False)
             if p.get("name") != OWN_PLUGIN:
                 for s in _plugin_code(web, p.get("name")):

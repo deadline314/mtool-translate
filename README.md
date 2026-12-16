@@ -80,9 +80,11 @@ python app.py
 |---|---|
 | Unity（Mono / IL2CPP） | 裝 BepInEx + [XUnity.AutoTranslator](https://github.com/bbepis/XUnity.AutoTranslator)，並依 Unity 版本放中文字型（Unity 6 改裝字型外掛，缺字用微軟正黑體補）。接著從遊戲資料檔抽出文字整批翻好，句子一出現就是中文；抽不到的由 XUnity 在遊戲中即時翻。已經用任何方式裝過 XUnity 的遊戲不重複安裝，只補預翻與設定 |
 | RPG Maker MV / MZ | 在遊戲裡裝 `MTT_Translate.js` 外掛，文字顯示時換成譯文，字型統一成微軟正黑體（外掛參數「字型」填 `none` 可關）。遊戲關掉後會把整款文字先翻好；遊戲資料夾裡的 MTool 翻譯檔會一併匯入（簡體自動轉成台灣用語繁體）。原本的 `plugins.js` 備份成 `plugins.js.mtt-backup` |
-| WOLF RPG Editor 3.x（含 Pro 3.2 前後） | 遊戲關掉後，用 [UberWolf](https://github.com/Sinflower/UberWolf) 解開文字封包、[WolfTL](https://github.com/Sinflower/WolfTL) 抽出文字，整個遊戲翻好後寫回、字型換成微軟正黑體。遊戲資料夾裡 MTool 的翻譯檔會逐行沿用。原封包改名成 `*.wolf.mtt-backup`，按「還原原版」可復原 |
+| WOLF RPG Editor 2.2 以後、3.x（含 Pro 3.2 前後） | 遊戲關掉後，用 [UberWolf](https://github.com/Sinflower/UberWolf) 解開文字封包、[WolfTL](https://github.com/Sinflower/WolfTL) 抽出文字，整個遊戲翻好後寫回、字型換成微軟正黑體。遊戲資料夾裡 MTool 的翻譯檔會逐行沿用。原封包改名成 `*.wolf.mtt-backup`，按「還原原版」可復原 |
 | Clickteam Fusion 2.5（Multimedia Fusion） | 整個遊戲是一個 exe。遊戲關掉後抽出畫面上的文字，整款翻好、寫成新的 exe 換上去，字型換成微軟正黑體。原檔改名成 `*.exe.mtt-backup`，按「還原原版」可復原。畫成圖片的字翻不到；舊版（非 Unicode）與認不出的版本不動它 |
-| RPG Maker XP/VX/VX Ace、WOLF 2.x 與新版 WOLF Pro（3.5 以後）、吉里吉里、TyranoScript、Pixel Game Maker MV、Ren'Py、Godot | 不能自動翻：提示改用 MTool |
+| TyranoScript | 遊戲關掉後把譯文直接寫進劇本（`.ks`、`.js`），字型加上微軟正黑體。資料夾、`app.asar`、接在 exe 後面的封包三種都支援；備份成 `*.mtt-backup`（`app.asar` 只備份檔頭），按「還原原版」可復原。畫成圖片的字翻不到 |
+| Pixel Game Maker MV | 遊戲關掉後把譯文與字型寫進 `project.json`，原檔備份成 `project.json.mtt-backup` |
+| RPG Maker XP/VX/VX Ace、更舊的 WOLF 與新版 WOLF Pro（3.5 以後）、吉里吉里、Ren'Py、Godot | 不能自動翻：提示改用 MTool |
 | Unreal | 不能自動翻：提示改用 LunaTranslator 畫面辨識 |
 
 - 翻譯用翻譯器介面存下的服務與設定。換服務：在翻譯中心按「開啟翻譯器」，選好、按「測試連線」，關掉翻譯器就自動套用。設定的服務不能用時自動改用 Google 翻譯。
@@ -100,9 +102,9 @@ python app.py
 
   按「實測速度」可以量你的電腦。Sakura 授權為 CC BY-NC-SA（不可商用）。
 - Google 免費翻譯一次送 100 行：一整款 WOLF 遊戲（9,808 行）約 30 秒翻完（原本一行一個請求要 50 分鐘）。連續翻很多會被暫時限流（HTTP 429），這時會接給下一個服務。
-- 翻好的遊戲不用開翻譯中心：譯文都在遊戲資料夾裡。沒預翻到的少數句子，Unity 改用 Google 翻譯，RPG Maker 顯示原文。
+- 翻好的遊戲不用開翻譯中心：譯文都在遊戲資料夾裡。沒預翻到的少數句子，Unity 改用 Google 翻譯（全程用本地模型時不連網、顯示原文），RPG Maker 顯示原文。
 - 「遊戲資料夾」：加入放遊戲的資料夾後，裡面認不出引擎的遊戲也會提醒你。
-- WOLF 2.x 的資料是 Shift-JIS，存不下「你、她、嗎」這類字，所以不自動翻；新版 WOLF Pro 有防解包保護，改過的資料遊戲不讀。兩者都提示改用 MTool。
+- WOLF 2.x 的資料是 Shift-JIS，存不下「你、她、嗎」這類字：借用遊戲沒用到的漢字編碼，再配一個字形對應好的字型 `mtt_chinese.ttf`。新版 WOLF Pro 有防解包保護，改過的資料遊戲不讀，提示改用 MTool。
 - 第一次開 IL2CPP 的 Unity 遊戲，BepInEx 要花 1～3 分鐘產生檔案，屬正常。
 - 翻譯伺服器只接受本機連線（`127.0.0.1:6000`），協定見 `game_server.py`。
 - 一次翻好一整個資料夾的遊戲：`python batch_translate.py <資料夾>`，或在 `.env` 設 `GAME_DIRS`（參考 `.env.example`）後直接執行。中斷了再跑一次會接著翻；`--quick` 只裝外掛、匯入 MTool 譯文。

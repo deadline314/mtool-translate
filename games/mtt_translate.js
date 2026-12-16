@@ -61,6 +61,7 @@
     for (var key in map) outputs[map[key]] = true;
     var pending = Object.create(null);  // 原文 → 開始送出的時間
     var failed = Object.create(null), failedCount = 0;
+    var online = false;           // 翻譯中心有回應過才讓對話等它；沒開的話一刻都不等
     var offlineUntil = 0, dirty = false, needRefresh = false, lastRefresh = 0;
 
     function remember(text, translated) {
@@ -86,17 +87,94 @@
     // 遊戲把幾段文字接起來顯示（「\\C[2]報酬：\\C[0]くすり 3」）時整句查不到：以控制碼為界分段查，再不行以數字、括號為界。
     // 有一段查不到就整句放棄，免得半中半日
     var SEPARATORS = [/(\\+[A-Za-z]+(?:\[[^\]]*\]|<[^>]*>)?|\\[^A-Za-z])/, /([\s\d:：,.\/／%％+＋\-()（）\[\]【】「」『』・]+)/];
-    function findLine(line) { return KANA.test(line) ? lookupParts(line, 0) : lookupLine(line); }
+    function findLine(line) {
+        if (!KANA.test(line)) return lookupLine(line);
+        var t = lookupParts(line, 0);
+        return t === undefined ? fromTemplate(line) : t;
+    }
+
+    // 外掛拿範本填入名稱、數量後才顯示（「_nameを_num個手に入れた！」「%1は%2を覚えた！」「タイム　\V[3]」）：比對譯文檔裡的範本，
+    // 填進去的部分另外查譯文。固定的字太少的範本會誤中別的句子，不用
+    var HOLE = /_[a-z]+\d*|%\d|\\[Vv]\[\d+\]/g, templates = null;
+    function templateList() {
+        if (templates) return templates;
+        templates = [];
+        for (var key in map) {
+            if (key.search(HOLE) < 0 || !KANA.test(key)) continue;
+            var from = key.split(/\\n(?![A-Za-z<\[])|\n/), to = map[key].split(/\\n(?![A-Za-z<\[])|\n/);
+            for (var i = 0; from.length === to.length && i < from.length; i++) {
+                if (from[i].search(HOLE) < 0 || !KANA.test(from[i]) ||
+                    from[i].replace(HOLE, "").replace(/\\[A-Za-z]+(\[[^\]]*\])?/g, "").replace(/[^A-Za-z0-9ぁ-ヿ㐀-鿿]/g, "").length < 3) continue;
+                var rx = from[i].split(HOLE).map(function (s) { return s.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"); }).join("(.+?)");
+                templates.push({ rx: new RegExp("^((?:\\\\[A-Za-z]+\\[[^\\]]*\\])*)" + rx + "$"), holes: from[i].match(HOLE), to: to[i] });
+            }
+        }
+        return templates;
+    }
+    function fromTemplate(line) {
+        var list = templateList();
+        for (var i = 0; i < list.length; i++) {
+            var m = list[i].rx.exec(line);
+            if (!m) continue;
+            var values = {};
+            for (var j = 0; j < list[i].holes.length; j++) {
+                var v = lookupParts(m[j + 2], 0);
+                values[list[i].holes[j]] = v === undefined ? m[j + 2] : v;
+            }
+            return m[1] + list[i].to.replace(HOLE, function (h) { return h in values ? values[h] : h; });
+        }
+        return undefined;
+    }
     function lookupParts(text, level) {
         var hit = lookupLine(text);
         if (hit !== undefined || !KANA.test(text) || outputs[text]) return hit === undefined ? text : hit;
         if (level === SEPARATORS.length) return undefined;
         var parts = text.split(SEPARATORS[level]);    // 奇數格是分隔的部分，照原樣留著
         for (var i = 0; i < parts.length; i += 2) {
-            parts[i] = lookupParts(parts[i], level + 1);
-            if (parts[i] === undefined) return undefined;
+            var part = lookupParts(parts[i], level + 1);
+            var colon = part === undefined && /^\s*([:：])/.exec(parts[i + 1] || "");   // 「スキルP：」後面接數字：譯文檔裡的標籤連著冒號
+            if (colon) part = lookupLine(parts[i] + colon[1]);
+            if (part === undefined) return undefined;
+            parts[i] = colon ? part.replace(/\s*[:：]$/, "") : part;
         }
         return parts.join("");
+    }
+
+    // 有的外掛在顯示前就把長句斷成幾行：跟後面的行接回去查，譯文再照原本的行寬斷開
+    var CODE = /\\+[A-Za-z]+(?:\[[^\]]*\]|<[^>]*>)?|\\[^A-Za-z]/g;
+    function wrap(text, width, count) {
+        var tokens = text.match(/\\+[A-Za-z]+(?:\[[^\]]*\]|<[^>]*>)?|\\[^A-Za-z]|[\s\S]/g) || [], out = [""], used = 0;
+        for (var i = 0; i < tokens.length; i++) {
+            if (tokens[i].length === 1) {
+                // 標點不放行首
+                if (used >= width && out.length < count && !/[、。，．！？!?…）」』】]/.test(tokens[i])) { out.push(""); used = 0; }
+                used++;
+            }
+            out[out.length - 1] += tokens[i];
+        }
+        return out;
+    }
+    function rejoin(lines) {
+        var out = [];
+        for (var i = 0; i < lines.length; i++) {
+            var hit = undefined, n = 1;
+            if (KANA.test(lines[i]) && findLine(lines[i]) === undefined) {
+                var joined = lines[i].trim(), width = 0;
+                for (n = 2; n <= 4 && i + n <= lines.length; n++) {
+                    joined += lines[i + n - 1].trim();
+                    hit = lookupLine(joined);
+                    if (hit !== undefined) break;
+                }
+                if (hit !== undefined) {
+                    for (var j = i; j < i + n; j++) width = Math.max(width, lines[j].replace(CODE, "").length);
+                    wrap(hit, width, n).forEach(function (s) { outputs[s] = true; out.push(s); });
+                    i += n - 1;
+                    continue;
+                }
+            }
+            out.push(lines[i]);
+        }
+        return out;
     }
 
     // 翻譯檔裡找得到就回傳譯文；整段沒有但每一行都有就逐行換；找不到回傳 undefined
@@ -105,7 +183,7 @@
         if (hit !== undefined) return hit;
         if (outputs[text]) return text;
         if (text.indexOf("\n") >= 0) {
-            var lines = text.split("\n");
+            var lines = rejoin(text.split("\n"));
             for (var i = 0; i < lines.length; i++) {
                 var t = findLine(lines[i]);
                 if (t !== undefined) lines[i] = t;
@@ -136,7 +214,7 @@
 
     // 沒有完整譯文時盡量補：多行的逐行換，再換名稱；名稱換完仍有假名就不換，免得半中半日
     function patch(text) {
-        return text.split("\n").map(function (line) {
+        return rejoin(text.split("\n")).map(function (line) {
             var t = findLine(line);
             if (t !== undefined) return t;
             if (!CJK.test(line)) return line;
@@ -167,6 +245,7 @@
         }
         try {
             var req = http.get(SERVER + "?from=ja&to=zh-TW&text=" + encodeURIComponent(text), { agent: agent }, function (res) {
+                online = true;
                 var body = "";
                 res.setEncoding("utf8");
                 res.on("data", function (c) { body += c; });
@@ -178,6 +257,7 @@
             });
             req.setTimeout(REQUEST_TIMEOUT, function () { req.abort(); });
             req.on("error", function () {
+                online = false;
                 offlineUntil = Date.now() + OFFLINE_RETRY;  // 翻譯中心沒開
                 finish(null);
             });
@@ -185,6 +265,11 @@
             finish(null);
         }
     }
+
+    // 開遊戲時先看翻譯中心有沒有開
+    try {
+        if (http) http.get(SERVER, function (res) { online = true; res.resume(); }).on("error", function () { offlineUntil = Date.now() + OFFLINE_RETRY; });
+    } catch (e) { /* 連不上就當作沒開 */ }
 
     // 名牌控制碼 \\n<名字>、\\nc<名字>、\\nr<名字>：控制碼不送翻譯，裡面的名字在這裡換
     function nameTags(text) {
@@ -196,6 +281,10 @@
 
     function translate(text) {
         if (typeof text !== "string" || text.length < 2 || !CJK.test(text)) return text;
+        if (text.indexOf("\x1b") >= 0) {    // 外掛已經把控制碼的 \ 換成 ESC：換回來查，查到就交給遊戲重新展開
+            var plain = text.replace(/\x1b/g, "\\"), translated = translate(plain);
+            return translated === plain ? text : translated;
+        }
         var t = lookup(text);
         if (t !== undefined) return nameTags(t);
         request(text);  // 背景翻譯，這次先顯示補得到的部分
@@ -219,6 +308,16 @@
 
     // ---------------------------------------------------------------- 接到遊戲上
 
+    // 台詞存在變數裡、用 \V[n] 顯示：展開時換成譯文。變數的值不動（遊戲可能拿來比對，也會存進存檔）
+    function variables(text) {
+        if (typeof text !== "string" || typeof $gameVariables === "undefined" || !$gameVariables) return text;
+        return text.replace(/\\V\[(\d+)\]/gi, function (code, n) {
+            var v = $gameVariables.value(Number(n));
+            var t = typeof v === "string" && KANA.test(v) ? lookup(v) : undefined;
+            return t === undefined ? code : t;
+        });
+    }
+
     // 對話、說明、選項都會經過 convertEscapeCharacters；選單、名稱、道具走 drawText
     // 有的外掛先抓住原版函式再覆寫子類別（常見：Window_Message），只包 Window_Base 會被繞過，所以覆寫過的類別都包
     function wrapText(proto, key) {
@@ -227,7 +326,11 @@
         proto[key] = function () {
             var args = Array.prototype.slice.call(arguments);
             args[0] = translate(args[0]);
-            return original.apply(this, args);
+            if (key !== "convertEscapeCharacters") return original.apply(this, args);
+            args[0] = variables(args[0]);
+            // 多語言外掛在這裡才把「#{key}」換成日文台詞：展開後還有假名就再查一次
+            var out = original.apply(this, args);
+            return typeof out === "string" && out !== args[0] && KANA.test(out) ? translate(out) : out;
         };
     }
     Object.getOwnPropertyNames(window).forEach(function (n) {
@@ -243,9 +346,10 @@
         if (!original) return;
         Window_Base.prototype[key] = function () { return translate(original.apply(this, arguments)); };
     });
-    // 系統用語與訊息範本（「%1は%2の経験値を獲得！」）：要在填入數值前換
+    // 系統用語與訊息範本（「%1は%2の経験値を獲得！」）：要在填入數值前換。
+    // 指令名稱（command）不在這裡換：戰鬥外掛會拿它比對、挑圖檔，換掉會找不到圖而當掉；畫到畫面上時自然會換
     if (typeof TextManager !== "undefined") {
-        ["basic", "param", "command", "message"].forEach(function (key) {
+        ["basic", "param", "message"].forEach(function (key) {
             var original = TextManager[key];
             if (!original) return;
             TextManager[key] = function () { return translate(original.apply(this, arguments)); };
@@ -275,16 +379,28 @@
             try { return makeFont.apply(this, arguments); } finally { this.fontFace = face; }
         };
     }
-    // 標題畫面與其他外掛直接畫在圖上的字：只查翻譯檔，不送翻譯
-    if (typeof Bitmap !== "undefined" && Bitmap.prototype.drawText) {
-        var bitmapDraw = Bitmap.prototype.drawText;
-        Bitmap.prototype.drawText = function (text) {
+    // 標題畫面與其他外掛直接畫在圖上、畫在畫布上的字（自製標題選單直接畫指令名稱）：只查翻譯檔，不送翻譯
+    function drawn(proto, key) {
+        if (!proto || !proto[key]) return;
+        var original = proto[key];
+        proto[key] = function (text) {
             if (typeof text === "string" && text.length >= 2 && CJK.test(text)) {
                 var t = lookup(text);
                 if (t !== undefined) arguments[0] = t;
             }
-            return bitmapDraw.apply(this, arguments);
+            // 直接畫在畫布上的字沒經過 Bitmap 的字型設定：換上同一套繁中字型，免得跟其他地方的字不一樣
+            var font = this.font;
+            if (FONT !== "none" && typeof font === "string" && font.indexOf(FONT) < 0 && CJK.test(arguments[0])) {
+                this.font = font.replace(/(\d+(?:\.\d+)?(?:px|pt|em)(?:\/\S+)?\s+)/, '$1"' + FONT + '", ');
+                try { return original.apply(this, arguments); } finally { this.font = font; }
+            }
+            return original.apply(this, arguments);
         };
+    }
+    if (typeof Bitmap !== "undefined") drawn(Bitmap.prototype, "drawText");
+    if (typeof CanvasRenderingContext2D !== "undefined") {
+        drawn(CanvasRenderingContext2D.prototype, "fillText");
+        drawn(CanvasRenderingContext2D.prototype, "strokeText");
     }
 
     // 對話開始前先把整段與選項送去翻，回來（或逾時）才開始顯示：玩家看到的就是譯文
@@ -297,7 +413,7 @@
             for (var i = 0; i < texts.length; i++) {
                 request(texts[i]);
                 var since = pending[texts[i]];
-                if (since && Date.now() - since < MESSAGE_WAIT) waiting = true;
+                if (online && since && Date.now() - since < MESSAGE_WAIT) waiting = true;
             }
             return !waiting;
         };

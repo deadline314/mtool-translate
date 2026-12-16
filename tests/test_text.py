@@ -1,6 +1,6 @@
 import unittest
 
-from translator.text import (mask, needs_translation, normalize_glossary, parse_json_reply, placeholder_error,
+from translator.text import (mask, needs_translation, normalize_glossary, parse_json_reply, placeholder_error, squash_runs, strip_sokuon,
                              relevant_terms, strip_placeholder_spaces, term_error, unmask)
 
 
@@ -75,6 +75,19 @@ class ValidateTest(unittest.TestCase):
         self.assertTrue(needs_translation("안녕", "ko"))
 
 
+class SquashRunsTest(unittest.TestCase):
+    def test_runaway_repeats(self):
+        for src, got, want in (
+                ("んっ、だめ", "嗯" + "n" * 800 + "，不行", "嗯，不行"),
+                ("ああっ", "啊" * 60, "啊啊啊"),
+                ("わああああああああっ", "哇" + "啊" * 8, "哇" + "啊" * 8),   # 原文就拖這麼長
+                ("はい……", "是......", "是......"),
+                ("よし", "好" + "。" * 40, "好。。。"),
+                ("価格は1000000円", "價格1000000元", "價格1000000元"),
+                ("んー", "n" * 300, "んー")):
+            self.assertEqual(squash_runs(src, got), want)
+
+
 class ParseTest(unittest.TestCase):
     def test_variants(self):
         cases = [
@@ -102,6 +115,20 @@ class GlossaryTest(unittest.TestCase):
 
     def test_relevant(self):
         self.assertEqual(relevant_terms({"アリス": "A", "ボブ": "B"}, ["アリスが来た"]), {"アリス": "A"})
+
+
+class PluginTemplateTest(unittest.TestCase):
+    def test_placeholders_filled_by_plugins_are_protected(self):
+        self.assertEqual(mask("_nameを_num個"), ("[[0]]を[[1]]個", ["_name", "_num"]))
+        self.assertEqual(mask("bg_nameだ")[1], [])
+
+
+class SokuonTest(unittest.TestCase):
+    def test_stray_sokuon_is_dropped(self):
+        self.assertEqual(strip_sokuon("啊啊ッ！不っ"), "啊啊！不")
+        self.assertEqual(strip_sokuon("按チェック"), "按チェック")   # 日文字裡的不動
+        self.assertEqual(strip_sokuon("ッ"), "ッ")
+        self.assertEqual(strip_sokuon("[[0]]の[[1]]增加了，このの"), "[[0]]的[[1]]增加了，このの")
 
 
 if __name__ == "__main__":

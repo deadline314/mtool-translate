@@ -163,6 +163,10 @@ class FallbackTest(unittest.TestCase):
         self.assertIn("混元", names[-1])
         s["auto_chain"] = False
         self.assertEqual([n for n, _ in game_server.chain_steps(s)], ["MyMemory"])
+        s["local_only"] = True
+        self.assertEqual([n for n, _ in game_server.chain_steps(s)], names[-1:])
+        s["local_model"] = ""
+        self.assertEqual(game_server.chain_steps(s), [])    # 沒選模型也不會退回線上服務
 
 
 if __name__ == "__main__":

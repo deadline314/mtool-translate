@@ -23,6 +23,7 @@ CODE_RE = re.compile(
     r"|\{/?[A-Za-z_][\w.]*(?:[=:][^{}\n]*)?\}"  # {name} {w=0.5} {/b} {player.name}
     r"|\{\d+(?::[^{}\n]*)?\}"                   # {0} {0:N0}
     r"|\[[A-Za-z_][\w.]*(?:[ =][^\[\]\n]*)?\]"  # Ren'Py [name]、Tyrano/KiriKiri [r] [l] [ruby text=…]
+    r"|(?<![A-Za-z0-9_])_[a-z]+\d*(?![A-Za-z_])"  # _name _num _desc1：外掛範本，執行時才填入名稱與數量
     r"|%[-+0#]*\d*(?:\.\d+)?[sdifxX]|%\d+"       # %s %d %02d %.1f %1（不含空白旗標，免得吃掉「50% discount」）
 )
 # Wolf RPG / MZ 的注音 \r[本文,ふりがな]：只留本文給翻譯，注音對譯文沒有意義
@@ -86,6 +87,26 @@ def placeholder_error(masked_src, translated):
     return "；".join(parts)
 
 
+# 同一段文字連續出現 6 次以上；標點要 12 次（「......」是正常的刪節號）
+_RUN_RE = re.compile(r"([^\W\d_]{1,12}?)\1{5,}|([^\w\s]{1,4}?)\2{11,}")
+
+
+def squash_runs(src, translated):
+    """
+    「んんっ」這類拖長音會讓機翻失控，吐出幾百個 n。原文沒有那麼長的重複時，
+    把重複縮成跟原文差不多長（至少留 3 次）；原文沒有的英文字母整段拿掉。
+    """
+    longest = max([3] + [len(m.group(0)) for m in re.finditer(r"(.)\1+", src)])
+
+    def sub(m):
+        unit = m.group(1) or m.group(2)
+        if unit.isascii() and unit.isalpha() and unit.lower() not in src.lower():
+            return ""
+        return unit * min(len(m.group(0)) // len(unit), longest)
+    out = _RUN_RE.sub(sub, translated)
+    return re.sub(" {2,}", " ", out).strip() or src if out != translated else translated
+
+
 def term_error(src, translated, glossary):
     """原文出現術語、譯文卻沒用指定譯名。"""
     miss = [f"{k}→{v}" for k, v in glossary.items() if k in src and v not in translated]
@@ -103,12 +124,19 @@ _SCRIPT_RE = {
 
 
 _KANA_RE = re.compile(r"[ぁ-ゖァ-ヺ]")
+_SOKUON_RE = re.compile(r"(?<![ぁ-ゖァ-ヺー])[っッ]+(?![ぁ-ゖァ-ヺー])")
+_LONE_NO_RE = re.compile(r"(?<=[^ぁ-ゖァ-ヺー])の(?=[^ぁ-ゖァ-ヺー])")
 _PARTICLE_RE = re.compile(r"(?:から|まで|って|[をはがにへとでものやねよな])(?:[はものへ])?")
 
 
 def kana_left(text):
     """譯文裡還剩幾個假名（不算控制碼裡的）。"""
     return len(_KANA_RE.findall(CODE_RE.sub("", text)))
+
+
+def strip_sokuon(text):
+    """譯文裡落單的促音（「啊っ」「嗯ッ」）：中文沒有對應的寫法，直接拿掉；落單的「の」換成「的」。夾在日文字裡的不動。"""
+    return _SOKUON_RE.sub("", _LONE_NO_RE.sub("的", text)) or text
 
 
 def can_vanish(text):

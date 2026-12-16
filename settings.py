@@ -21,6 +21,7 @@ DEFAULTS = {
     "game_dirs": [],        # 遊戲翻譯中心：放遊戲的資料夾
     "auto_install": True,   # 遊戲翻譯中心：偵測到支援的遊戲就自動裝翻譯
     "auto_chain": True,     # 遊戲翻譯中心：免費服務優先，額度用完或被擋自動換下一個，最後用本地模型
+    "local_only": False,    # 整批翻譯只用本地模型，不送任何線上服務（要先選 local_model）
     "local_model": "",      # 本地模型（local_model.MODELS 的 id）；空字串＝不用本地模型
     "local_speed": {},      # 各本地模型實測的速度（行／分鐘）
     "model_dir": "",        # 本地模型與 llama.cpp 放哪；空字串＝程式旁的 downloads（模型好幾 GB，C 槽不夠可以換）

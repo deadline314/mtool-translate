@@ -165,6 +165,9 @@ class ServicePicker:
             row=3, column=1, sticky="ew", padx=6, pady=(6, 0))
         tip(ttk.Button(box, text="選擇資料夾…", command=self._pick_dir), "C 槽不夠就選其他磁碟").grid(
             row=3, column=2, pady=(6, 0))
+        self.only_var = tk.BooleanVar(value=self.s["local_only"])
+        tip(ttk.Checkbutton(box, text="整批翻譯只用本地模型", variable=self.only_var),
+            "不送任何線上服務，品質通常比免費服務好；要先選一個本地模型").grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
         box.columnconfigure(1, weight=1)
         self._show_local()
 
@@ -319,6 +322,7 @@ class ServicePicker:
         s["per_provider"].update(self.s["per_provider"])  # 這次填過的每個服務都留著，下次切換不用重填
         m = self._local()
         s["auto_chain"], s["local_model"], s["model_dir"] = self.chain_var.get(), m.id if m else "", self._model_dir()
+        s["local_only"] = self.only_var.get() and bool(m)
         s["local_speed"].update(self.s["local_speed"])
         try:
             save_settings(self.settings_path, s)

@@ -23,7 +23,6 @@ MAX_LINE = 400
 MAX_LOOKBACK = 4000           # 從第一個假名往前找長度欄位的距離
 MAX_FILE = 1_500_000_000      # 太大的檔案不讀，避免吃光記憶體
 KANA_UTF8 = re.compile(rb"\xe3[\x81-\x83][\x80-\xbf]")
-UTF16_TEXT = re.compile(rb"(?:[\x20-\x7e\n\r]\x00|[\x00-\xff][\x30-\x9f\xff]){2,}")
 SERIALIZED = ("level", "sharedassets", "resources.assets", "globalgamemanagers")
 
 
@@ -117,6 +116,32 @@ def _metadata_strings(data):
             yield data[base + index:base + index + n].decode("utf-8", "ignore")
 
 
+def _dll_strings(data):
+    """Mono 版程式（Assembly-CSharp.dll）裡的字串常數：.NET 中繼資料的 #US 表，每條前面是長度。"""
+    root = data.find(b"BSJB")
+    if root < 0:
+        return
+    p = root + 16 + struct.unpack_from("<I", data, root + 12)[0]
+    count, p = struct.unpack_from("<H", data, p + 2)[0], p + 4
+    for _ in range(count):
+        offset, size = struct.unpack_from("<II", data, p)
+        name = data[p + 8:data.index(b"\0", p + 8)]
+        p += 8 + (len(name) // 4 + 1) * 4
+        if name != b"#US":
+            continue
+        q, end = root + offset, root + offset + size
+        while q < end:
+            n, k = data[q], 1
+            if n & 0xC0 == 0xC0:
+                n, k = int.from_bytes(data[q:q + 4], "big") & 0x1FFFFFFF, 4
+            elif n & 0x80:
+                n, k = int.from_bytes(data[q:q + 2], "big") & 0x3FFF, 2
+            q += k
+            if n > 1:
+                yield data[q:q + n - 1].decode("utf-16-le", "ignore")
+            q += n
+
+
 def _read(path):
     if os.path.getsize(path) > MAX_FILE:
         return b""
@@ -145,8 +170,7 @@ def strings(folder):
         jobs.append((os.path.join("il2cpp_data", "Metadata", "global-metadata.dat"), lambda p: _metadata_strings(_read(p))))
         for n in listdir(os.path.join(data_dir, "Managed")):
             if n.startswith("Assembly-CSharp") and n.endswith(".dll"):
-                jobs.append((os.path.join("Managed", n),
-                             lambda p: (m.group().decode("utf-16-le", "ignore") for m in UTF16_TEXT.finditer(_read(p)))))
+                jobs.append((os.path.join("Managed", n), lambda p: _dll_strings(_read(p))))
         for rel, read in jobs:
             path = os.path.join(data_dir, rel)
             if not os.path.isfile(path):
@@ -188,6 +212,15 @@ def _escape(s):
     return s.replace("\\", "\\\\").replace("=", "\\=").replace("\r", "\\r").replace("\n", "\\n")
 
 
+# 程式當場拼的句子（標籤「說明」、前半＋數字＋後半）：XUnity 的 sr: 規則分段查譯文，_i 結尾的段照抄
+_NUM = "(?<n_i>[0-9]+|[{][{]A[}][}])"
+SPLIT_RULES = (
+    ("^(?<a_i>[^「」ぁ-ヿ]{1,12}「)(?<b>[^「」0-9{}]+)" + _NUM + "(?<c>[^「」0-9{}]+)(?<d_i>」)$", "${a_i}${b}${n_i}${c}${d_i}"),
+    ("^(?<a_i>[^「」ぁ-ヿ]{1,12}「)(?<b>[^「」]+)(?<c_i>」)$", "${a_i}${b}${c_i}"),
+    ("^(?<a>[^「」0-9{}]+)" + _NUM + "(?<b>[^「」0-9{}]+)$", "${a}${n_i}${b}"),
+)
+
+
 def write_xunity(path, found, mapping):
     """寫成 XUnity 的「原文=譯文」。多行的整段也各寫一條（畫面上是整段一起顯示）。回傳條數。"""
     out = {k: v for k, v in mapping.items() if v and v != k}
@@ -202,5 +235,6 @@ def write_xunity(path, found, mapping):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8-sig", newline="\n") as f:
         f.writelines(f"{_escape(k)}={_escape(v)}\n" for k, v in out.items())
+        f.writelines(f'sr:"{a}"="{b}"\n' for a, b in SPLIT_RULES)
     os.replace(tmp, path)
     return len(out)

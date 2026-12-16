@@ -50,11 +50,16 @@ DISPLAY_ACTIONS = {"surface.mfx": 132}
 LITERAL, NEWLINE, COMMA, CLOSE = (-1, 3), (-1, 47), (-1, -3), (-1, -2)
 ALT_STRING = (ACTIVE, 19)                # 運算式：讀物件的「變數字串」
 ALT_STRINGS_AT = 40                      # 物件標頭裡，變數字串區段的位移放在第 40 位元組
+LIST_EXTENSION = "kclist.mfx"            # 清單物件：常拿來放整個劇情腳本，一行台詞、一行指令
+EXTENSION_AT = 12                        # 物件標頭裡，擴充資料的位移放在第 12 位元組
+LIST_COUNT, LIST_TEXT = 272, 290         # 清單的擴充資料裡：行數、第一行的位置
+COMMAND_RE = re.compile(r"//|\[[A-Z0-9_]+\]")  # 腳本指令（[CG]026、//）：遊戲靠它運作，不是文字
 
 VAR_RE = re.compile(r"\{\d+\}")
 LEAD_RE, TAIL_RE = re.compile(r"[ 　]*[\]」】][ 　]*"), re.compile(r"[ 　]*[\[「【][ 　]*$")
 LINE_SPLIT = re.compile(r"(\r?\n)")
 UNKNOWN_FORMAT = "這個版本的 Clickteam Fusion 資料格式認不出來。" + OCR_HINT
+BRACKETS = dict(zip("「『【（〔《〈［[(“", "」』】）〕》〉］])”"))
 _PARSE_ERRORS = (struct.error, IndexError, ValueError, zlib.error, UnicodeDecodeError)
 
 
@@ -68,6 +73,27 @@ def _unz(data, at=0):
     while data[end:end + 2] not in (b"\0\0", b"", b"\0"):
         end += 2
     return data[at:end].decode("utf-16le")
+
+
+def _unwrap(text):
+    """(開頭括號, 中間, 結尾括號)。只算包住整句的：「斧」を拿った 的括號是句子裡的，不算；台詞跨行時可能只有一邊。"""
+    head = tail = ""
+    close = BRACKETS.get(text[:1])
+    if close and text.find(close) in (-1, len(text) - 1):
+        head, text = text[0], text[1:]
+    opening = next((o for o, c in BRACKETS.items() if text[-1:] == c), None)
+    if opening and opening not in text:
+        text, tail = text[:-1], text[-1]
+    return head, text, tail
+
+
+def keep_brackets(source, translated):
+    """外層括號一律照原文。機翻會把【名字】換成 [名字]、漏掉「」；腳本開頭的 [ 是指令，換錯遊戲會當成指令執行。"""
+    head, _, tail = _unwrap(source)
+    out = head + _unwrap(translated)[1] + tail
+    if out[:1] == "[" and source[:1] != "[":
+        out = out.replace("[", "【", 1).replace("]", "】", 1)
+    return out
 
 
 # ---------------------------------------------------------------- 加密、壓縮、檢查碼
@@ -373,6 +399,24 @@ def _with_paragraphs(data, found, texts):
     return struct.pack("<I", struct.unpack_from("<I", data)[0] + len(out) - len(data)) + out[4:]
 
 
+def _list_lines(data):
+    """清單物件：(擴充資料的位置, [每一行])；沒有內容或格式不合回傳 None。"""
+    at = struct.unpack_from("<H", data, EXTENSION_AT)[0] if len(data) > EXTENSION_AT + 2 else 0
+    if not at or at + LIST_TEXT > len(data) or struct.unpack_from("<I", data, at)[0] != len(data) - at:
+        return None
+    count = struct.unpack_from("<H", data, at + LIST_COUNT)[0]
+    body = data[at + LIST_TEXT:]
+    lines = body.decode("utf-16le", "replace").split("\0")
+    return (at, lines[:-1]) if count and len(lines) == count + 1 and b"".join(map(_z, lines[:-1])) == body else None
+
+
+def _with_list_lines(data, at, lines):
+    body = data[at + 4:at + LIST_TEXT] + b"".join(map(_z, lines))
+    size = at + 4 + len(body)
+    return (struct.pack("<I", struct.unpack_from("<I", data)[0] + size - len(data)) + data[4:at]
+            + struct.pack("<I", size - at) + body)
+
+
 def _chinese_font(data, at):
     """data[at:] 是 LOGFONTW：換成中文字型、依比例縮小。"""
     height = struct.unpack_from("<i", data, at)[0]
@@ -447,8 +491,9 @@ class FusionFile:
             plain = Codec(("", "", ""), self.build)           # 名稱本身沒加密
             names = [_unz(plain.unpack(c, *self._raw(c))) if self._has(c) else "" for c in (APP_NAME, COPYRIGHT, EDITOR_PATH)]
             self.codec = Codec(names, self.build)
-            self.show = {SET_TEXT} | {(FIRST_EXTENSION + h, DISPLAY_ACTIONS[n]) for h, n in self._extensions()
-                                      if n in DISPLAY_ACTIONS}
+            kinds = {name: FIRST_EXTENSION + handle for handle, name in self._extensions()}
+            self.list_kind = kinds.get(LIST_EXTENSION)
+            self.show = {SET_TEXT} | {(kinds[n], action) for n, action in DISPLAY_ACTIONS.items() if n in kinds}
             self._check_original()
         except _PARSE_ERRORS as e:
             self.f.close()
@@ -530,7 +575,7 @@ class FusionFile:
         for cid, flag, body in self._object_chunks(data):
             if cid == OBJ_HEADER:
                 handle, kind = struct.unpack_from("<Hh", self.codec.unpack(cid, flag, body))
-            elif cid == OBJ_DATA and kind in (ACTIVE, TEXT):
+            elif cid == OBJ_DATA and kind in (ACTIVE, TEXT, self.list_kind):
                 yield handle, kind, self.codec.unpack(cid, flag, body)
 
     @staticmethod
@@ -557,7 +602,7 @@ class FusionFile:
                     for i, p in enumerate(params):
                         if _is_expression(p) and (id(params), i) not in shown:
                             internal |= {_unz(t, 6) for kind, t in _tokens(p) if kind == LITERAL}
-        objects = list(self._objects())
+        objects, self.script = list(self._objects()), {}
         self.alt = {text for handle, kind, data in objects if kind == ACTIVE
                     for slot, (_, text) in enumerate(_alt_strings(data))
                     if (handle, slot) in read and self._wanted(text)} - internal
@@ -566,6 +611,10 @@ class FusionFile:
             if kind == TEXT:
                 for _, text in (_paragraphs(data) or (0, 0, ()))[2]:
                     out.update(dict.fromkeys(x for x in LINE_SPLIT.split(text) if self._wanted(x)))
+            elif kind == self.list_kind:
+                self.script.update(dict.fromkeys(x for x in (_list_lines(data) or (0, ()))[1]
+                                                 if self._wanted(x) and not COMMAND_RE.match(x) and x not in internal))
+        out.update(self.script)
         return list(out)
 
     # ---- 寫新檔
@@ -587,7 +636,12 @@ class FusionFile:
                     body = _z(new + " " * (len(_z(text)) // 2 - len(_z(new)) // 2))
                     data = data[:at] + body + data[at + len(body):]
         elif kind >= FIRST_EXTENSION:
-            return _swap_fonts(data)
+            data = _swap_fonts(data)
+            found = _list_lines(data) if kind == self.list_kind else None
+            if found:
+                new = [tr.get(x, x) if x in self.script else x for x in found[1]]
+                self.changed += sum(a != b for a, b in zip(new, found[1]))
+                data = _with_list_lines(data, found[0], new)
         return data
 
     def _new_objects(self, data, tr):
@@ -755,7 +809,7 @@ class ClickteamAdapter(Adapter):
                 if result.get("stopped"):
                     raise InstallError("翻譯中斷了；已翻好的存著，下次會接著翻")
                 log("寫成新的遊戲執行檔…")
-                changed = f.write(new, {k: v for k, v in read_json(out_path).items() if v and v != k})
+                changed = f.write(new, {k: keep_brackets(k, v) for k, v in read_json(out_path).items() if v and v != k})
             with FusionFile(new):  # 寫出來的檔案要能整個重新讀過（結構、群組位移、檢查碼）才換上去
                 pass
             if not installed:

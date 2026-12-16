@@ -19,8 +19,8 @@ from .engines import ChatEngine, LineEngine
 from .errors import Cancelled, FatalError, RateLimitError, RequestError, TranslatorError, TransientError, TruncatedError
 from .formats import MTOOL_JSON
 from .text import (LANGS, can_vanish, kana_left, mask, needs_translation, normalize_glossary, parse_json_reply,
-                   placeholder_error, relevant_terms, split_edges, split_placeholders, strip_placeholder_spaces,
-                   term_error, unmask)
+                   placeholder_error, relevant_terms, split_edges, split_placeholders, squash_runs,
+                   strip_placeholder_spaces, strip_sokuon, term_error, unmask)
 
 log = logging.getLogger(__name__)
 
@@ -422,8 +422,10 @@ class Job:
     def _finish(self, k, masked, codes, translated, send, res):
         """接回頭尾的控制碼、檢查中間的有沒有少；少了就以控制碼為界分段重翻一次。"""
         head, body, tail = split_edges(masked)
-        cjk = self.cfg.tgt_lang[:2] in ("zh", "ja")
-        tidy = strip_placeholder_spaces if cjk else (lambda t: t)
+        tgt = self.cfg.tgt_lang[:2]
+        tidy = strip_placeholder_spaces if tgt in ("zh", "ja") else (lambda t: t)
+        if tgt == "zh" and self.cfg.src_lang == "ja":
+            translated = strip_sokuon(translated)
         err = placeholder_error(body, translated)
         if err:
             parts = split_placeholders(body)
@@ -434,12 +436,12 @@ class Job:
                     parts[i] = t
             except (RequestError, TransientError):
                 todo = []  # 分段也翻不成：記為失敗，不能把原文當譯文收下
-            translated = "".join(parts)
+            translated = strip_sokuon("".join(parts)) if tgt == "zh" else "".join(parts)
             if not todo or placeholder_error(body, translated) or \
                     any(not parts[i].strip() and not can_vanish(source[i]) for i in todo):
                 res.failed[k] = err
                 return
-        res.out[k] = unmask(head + tidy(translated) + tail, codes)
+        res.out[k] = unmask(head + squash_runs(body, tidy(translated)) + tail, codes)
 
     @staticmethod
     def _send_parts(parts, send):

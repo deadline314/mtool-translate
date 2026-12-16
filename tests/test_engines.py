@@ -12,7 +12,7 @@ from unittest import mock
 from translator import formats
 from translator.engines import (PROVIDER_BY_ID, ClaudeEngine, DeepLEngine, HyMTEngine, MicrosoftEngine, GoogleFreeEngine, MyMemoryEngine, OllamaEngine,
                                 OpenAICompatEngine, SakuraEngine, make_engine)
-from translator.errors import FatalError, RateLimitError, RequestError, TransientError
+from translator.errors import FatalError, RateLimitError, RequestError, TransientError, TruncatedError
 from translator.pipeline import Job, JobConfig
 
 DICT = {"はい": "是", "いいえ": "否", "アリス": "愛麗絲", "が来た": "來了", "こんにちは": "你好"}
@@ -297,6 +297,20 @@ class BatchTest(ServerTest):
             res = job.translate_texts(["はい\\C[2]", "いいえ", "アリス"])
         self.assertEqual(res.out, {"はい\\C[2]": "是\\C[2]", "いいえ": "否", "アリス": "愛麗絲"})
         self.assertEqual(len(Handler.state["posts"]), 1)
+
+    def test_sakura_output_is_capped_and_retried_with_penalty(self):
+        calls = []
+
+        def complete(system, user, **options):
+            calls.append(options)
+            if "frequency_penalty" not in options:
+                raise TruncatedError("停不下來")
+            return "是"
+        saku = SakuraEngine(self.url + "/v1", style="galtransl")
+        saku.chat.complete = complete
+        self.assertEqual(saku.translate_lines(["はい"], {}), ["是"])
+        self.assertTrue(all(o["max_tokens"] < 100 for o in calls))
+        self.assertEqual(len(calls), 2)
 
     def test_local_model_prompts(self):
         base = self.url + "/v1"

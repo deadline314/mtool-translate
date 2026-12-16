@@ -114,7 +114,14 @@ def download(url, log=print, size=0, folder=None):
             shown[0] = pct - pct % 10
             log(f"  下載中 {min(pct, 100)}%")
     try:
-        urllib.request.urlretrieve(url, path + ".part", progress)
+        # 帶上名稱：builds.bepinex.dev 會擋 Python 預設的 User-Agent（403）
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "mtool-translate"})) as r, \
+                open(path + ".part", "wb") as f:
+            total, blocks = int(r.headers.get("Content-Length") or 0), 0
+            while chunk := r.read(1 << 16):
+                f.write(chunk)
+                blocks += 1
+                progress(blocks, 1 << 16, total)
     except OSError as e:
         raise InstallError(f"下載失敗，請檢查網路：{e}") from e
     os.replace(path + ".part", path)

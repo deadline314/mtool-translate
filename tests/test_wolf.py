@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+import struct
 import tempfile
 import unittest
 from unittest import mock
@@ -116,7 +117,7 @@ class FakeTools:
                 f.write(self.head + b"original")
 
 
-def translate_all(lines, out_path, log):
+def translate_all(lines, out_path, log, glossary=None):
     done = read_json(out_path) if os.path.exists(out_path) else {}
     done.update({k: done.get(k) or "譯" + k for k in lines})
     with open(out_path, "w", encoding="utf-8") as f:
@@ -168,15 +169,36 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(done["よろしくね"], "多指教")  # 多行條目逐行對上
         self.assertEqual(done["はい"], "譯はい")
 
-    def test_sjis_data_is_rejected_and_restored(self):
+    @unittest.skipUnless(os.path.exists(r"C:\Windows\Fonts\msjh.ttc"), "要有微軟正黑體")
+    def test_sjis_game_borrows_unused_codes_and_ships_a_font(self):
+        """2.x 的 Shift-JIS 資料：存不進去的字換成借來的編碼，字型裡那個編碼畫的是原本的中文字。"""
         self.tools.head = SJIS_HEAD
-        with self.assertRaises(InstallError):
-            self.game.adapter.install(self.game, log=lambda m: None, translate=translate_all)
-        self.assertEqual(sorted(os.listdir(self.data)), ["BasicData.wolf", "MapData.wolf", "Picture.wolf"])
-        self.assertIn("Shift-JIS", self.game.adapter.unsupported_reason(self.game))  # 下次直接說明，不再嘗試
+
+        def translate(lines, out_path, log, glossary=None):
+            wolf.write_json_atomic(out_path, {s: "你說嗎" for s in lines})
+            return {"failed": 0, "stopped": False}
+        self.game.adapter.install(self.game, log=lambda m: None, translate=translate)
+        self.assertTrue(self.game.adapter.is_installed(self.game))
+        with open(os.path.join(self.data, "BasicData", "CommonEvent.dat"), "rb") as f:
+            text = f.read()[len(SJIS_HEAD):].decode("utf-8")
+        self.assertNotIn("嗎", text)
+        text.encode("cp932")        # 全部存得進去
+        font = os.path.join(self.root, wolf.wolf_sjis.FONT_FILE)
+        with open(font, "rb") as f, open(wolf.wolf_sjis.system_font(), "rb") as g:
+            new, old = f.read(), g.read()
+
+        def cmap(data, start):
+            n = struct.unpack_from(">H", data, start + 4)[0]
+            at = {data[start + 12 + 16 * i:][:4]: struct.unpack_from(">2I", data, start + 20 + 16 * i) for i in range(n)}[b"cmap"]
+            return wolf.wolf_sjis._read_cmap(data[at[0]:at[0] + at[1]])
+        line = next(s for s in json.loads(text)["commands"][0]["stringArgs"][0].split("\n") if len(s) == 3 and s != "@1")
+        new, old = cmap(new, 0), cmap(old, struct.unpack_from(">I", old, 12)[0])
+        self.assertEqual([new[ord(c)] for c in line], [old[ord(c)] for c in "你說嗎"])
+        self.game.adapter.uninstall(self.game)
+        self.assertFalse(os.path.exists(font))
 
     def test_stopped_translation_restores_game_and_keeps_progress(self):
-        def stop(lines, out_path, log):
+        def stop(lines, out_path, log, glossary=None):
             translate_all(lines[:2], out_path, log)
             return {"failed": 0, "stopped": True}
         with self.assertRaises(InstallError):
@@ -213,7 +235,8 @@ class DetectTest(unittest.TestCase):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         old = Game(d, a, {"version": 2.271, "pro": False})
-        self.assertIn("Shift-JIS", a.unsupported_reason(old))
+        self.assertIsNone(a.unsupported_reason(old))
+        self.assertIn("Shift-JIS", a.unsupported_reason(Game(d, a, {"version": 2.1, "pro": False})))
         self.assertIn("防解包", a.unsupported_reason(Game(d, a, {"version": 3.717, "pro": True})))
         self.assertIsNone(a.unsupported_reason(Game(d, a, {"version": 3.207, "pro": True})))
 

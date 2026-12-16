@@ -252,6 +252,13 @@ class OtherEnginesTest(unittest.TestCase):
         Run(FakeMT(), glossary={"アリス": "愛麗絲"}).translate(["\\C[2]アリス\\C[0]が来た"], self.out)
         self.assertEqual(formats.read_json(self.out)["\\C[2]アリス\\C[0]が来た"], "\\C[2]愛麗絲\\C[0]來了")
 
+    def test_runaway_repeats_are_squashed(self):
+        class Runaway(MTEngine):
+            def translate(self, text):
+                return fake_translate(text) + "n" * 500
+        Run(Runaway()).translate(["\\C[2]はい\\C[0]"], self.out)
+        self.assertEqual(formats.read_json(self.out)["\\C[2]はい\\C[0]"], "\\C[2]是\\C[0]")
+
     def test_dropped_control_codes_are_recovered(self):
         sent = []
 

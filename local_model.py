@@ -21,9 +21,9 @@ from translator.engines import HyMTEngine, SakuraEngine
 log = logging.getLogger(__name__)
 
 LLAMA_URL = "https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-win-vulkan-x64.zip"
-PARALLEL = 16              # 伺服器同時處理幾個請求；翻譯時同樣開這麼多條（RX 9070 XT 實測 16 條最快，8、32 條都慢三成）
-CONTEXT_PER_SLOT = 2048
-MAX_BATCH_CHARS = 700      # 一批原文的字數上限：原文＋譯文＋提示要放得進 CONTEXT_PER_SLOT
+PARALLEL = 32              # 伺服器同時處理幾個請求；翻譯時同樣開這麼多條（RX 9070 XT 實測：共用快取時 32 條比 16 條快三到五成）
+CONTEXT_PER_SLOT = 1024    # 平均每條的長度。快取是共用的（-kvu），長的可以借用別條沒用到的
+MAX_BATCH_CHARS = 500      # 一批原文的字數上限：原文＋譯文＋提示大致放得進 CONTEXT_PER_SLOT
 START_TIMEOUT = 300        # 大模型第一次載入到顯示卡可能要一兩分鐘
 
 
@@ -111,6 +111,7 @@ class LocalServer:
             log(f"啟動本地模型：{model.name}…")
             self.proc = subprocess.Popen(
                 [exe, "-m", gguf, "-ngl", "999", "-np", str(PARALLEL), "-c", str(CONTEXT_PER_SLOT * PARALLEL),
+                 "-kvu", "-cram", "0", "-ub", "1024",   # 各條共用一塊快取、不把用完的快取搬回主記憶體：實測快四成
                  "--host", "127.0.0.1", "--port", str(port)],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

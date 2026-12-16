@@ -11,6 +11,7 @@ from unittest import mock
 
 import games
 import xunity_setup
+from translator import formats
 from games import names, procwatch, rpgmaker, rpgmaker_text, unity, unity_text
 from games.base import InstallError
 
@@ -59,7 +60,7 @@ class DetectTest(TempDirTest):
     def test_unity_details(self):
         exe = fake_unity(self.d, il2cpp=True, machine=0x14C, version=b"6000.3.6f1")
         g = games.find_game(exe)
-        self.assertEqual((g.adapter.id, g.info), ("unity", dict(il2cpp=True, bits="x86", version="6000.3.6f1")))
+        self.assertEqual((g.adapter.id, g.info), ("unity", dict(il2cpp=True, bits="x86", version="6000.3.6f1", metadata=0)))
         self.assertEqual(games.status_of(g)[0], games.UNSUPPORTED)  # 32 位元 IL2CPP
 
     def test_rpgmaker_mv_and_mz(self):
@@ -119,8 +120,19 @@ class UnityInstallTest(TempDirTest):
                 self.assertTrue(unity.has_xunity(d))
                 self.assertIn("跳過", unity.install(d, unity.detect(d)))
 
-    def test_il2cpp_does_not_override_ugui_font(self):
-        """IL2CPP 版裁掉了 CreateDynamicFontFromOSFont，設 OverrideFont 會讓介面整個不翻。"""
+    def test_too_new_il2cpp_metadata_is_unsupported(self):
+        for version, ok in ((31, True), (108, False)):
+            with self.subTest(version=version):
+                d = tempfile.mkdtemp(dir=self.d)
+                fake_unity(d, il2cpp=True)
+                touch(os.path.join(d, "Game_Data", "il2cpp_data", "Metadata", "global-metadata.dat"),
+                      b"\xaf\x1b\xb1\xfa" + struct.pack("<i", version))
+                g = games.find_game(os.path.join(d, "Game.exe"))
+                self.assertEqual(g.info["metadata"], version)
+                self.assertEqual(games.status_of(g)[0] == games.UNSUPPORTED, not ok)
+
+    def test_install_keeps_game_fonts(self):
+        """不換遊戲字型（換了版面會跑掉）；IL2CPP 版設 OverrideFont 還會讓介面整個不翻。"""
         for il2cpp in (False, True):
             with self.subTest(il2cpp=il2cpp):
                 d = tempfile.mkdtemp(dir=self.d)
@@ -129,7 +141,7 @@ class UnityInstallTest(TempDirTest):
                         mock.patch.object(unity, "font_file", return_value=""):
                     unity.install(d, unity.detect(d))
                 with open(os.path.join(d, "BepInEx", "config", "AutoTranslatorConfig.ini"), encoding="utf-8") as f:
-                    self.assertEqual("OverrideFont=" in f.read(), not il2cpp)
+                    self.assertNotIn("JhengHei", f.read())
 
     def test_unity6_drops_font_bundles(self):
         """Unity 6 的字型包缺繁體字，舊設定要清掉；使用者自己換的字型不碰。"""
@@ -141,6 +153,17 @@ class UnityInstallTest(TempDirTest):
             text = f.read()
         self.assertIn("FallbackFontTextMeshPro=my_font\nOverrideFontTextMeshPro=\n", text)
         self.assertFalse(unity.repair_config(cfg, True, "6000.0.31f1"))
+
+    def test_old_font_override_becomes_fallback(self):
+        """以前整套換字型，版面會跑掉：改回遊戲原字型，我們的字型只補缺字。"""
+        cfg = os.path.join(self.d, "c.ini")
+        touch(cfg, (f"Endpoint=CustomTranslate\nFallbackEndpoint=G\nUrl={unity.SERVER_URL}\nOverrideFont=Microsoft JhengHei\n"
+                    "OverrideFontTextMeshPro=arialuni_sdf_u2021\nFallbackFontTextMeshPro=\n").encode())
+        self.assertTrue(unity.repair_config(cfg, False, "2021.3.6f1"))
+        with open(cfg, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("OverrideFont=\nOverrideFontTextMeshPro=\nFallbackFontTextMeshPro=arialuni_sdf_u2021\n", text)
+        self.assertFalse(unity.repair_config(cfg, False, "2021.3.6f1"))
 
     def test_font_plugin_failure_does_not_block_install(self):
         logs = []
@@ -164,7 +187,7 @@ class UnityInstallTest(TempDirTest):
                     f"Url={unity.SERVER_URL}\n[Behaviour]\nOverrideFont=Microsoft JhengHei\nFallbackFontTextMeshPro=sdf\n").encode())
         seen = []
 
-        def translate(lines, out, log):
+        def translate(lines, out, log, glossary=None):
             seen.extend(lines)
             with open(out, "w", encoding="utf-8") as f:
                 json.dump({k: "譯=" + k[0] for k in lines}, f, ensure_ascii=False)
@@ -176,13 +199,35 @@ class UnityInstallTest(TempDirTest):
         self.assertIn("FallbackEndpoint=GoogleTranslateV2", text)   # 翻譯中心沒開也能翻
         self.assertIn("Language=zh-TW", text)
         self.assertNotIn("JhengHei", text)
-        self.assertIn("OverrideFontTextMeshPro=sdf\n", text)       # 整段同一個字型，大小才一致
-        self.assertIn("FallbackFontTextMeshPro=\n", text)          # 同一包載入兩次會失敗
+        self.assertIn("FallbackFontTextMeshPro=sdf\n", text)       # 只補缺字，遊戲字型和大小不變
         with open(os.path.join(self.d, "BepInEx", "Translation", "zh-TW", "Text", "mtt_pretranslated.txt"),
                   encoding="utf-8-sig") as f:
             got = f.read().splitlines()
         self.assertIn("はじめる=譯\\=は", got)
         self.assertIn("左のドア\\n右のドア=譯\\=左\\n譯\\=右", got)    # 畫面上整段一起顯示
+
+    def test_local_only_never_goes_online(self):
+        """只用本地模型時，連別人裝好、接 Google 的 XUnity 也改成完全離線。"""
+        g = self.unity_with_text("はじめる")
+        cfg = os.path.join(self.d, "AutoTranslator", "Config.ini")
+        os.makedirs(os.path.join(self.d, "ReiPatcher"))
+        os.makedirs(os.path.dirname(cfg))
+        old = b"[Service]\nEndpoint=GoogleTranslateV2\nFallbackEndpoint=G\n[General]\nLanguage=en\n[Behaviour]\nOverrideFont=\n"
+        touch(cfg, old)
+
+        def translate(lines, out, log, glossary=None):
+            with open(out, "w", encoding="utf-8") as f:
+                json.dump({k: "開始" for k in lines}, f, ensure_ascii=False)
+            return {"stopped": False, "failed": 0, "local_only": True}
+        with mock.patch.object(unity, "font_file", return_value=""):
+            g.adapter.install(g, log=lambda m: None, translate=translate)
+        with open(cfg, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("Endpoint=\nFallbackEndpoint=\n", text)
+        self.assertNotIn("Google", text)
+        with open(cfg + ".mtt-backup", "rb") as f:
+            self.assertEqual(f.read(), old)
+        self.assertTrue(os.path.exists(os.path.join(self.d, "AutoTranslator", "Translation", "zh-TW", "Text", "mtt_pretranslated.txt")))
 
     def test_bundle_is_decompressed(self):
         import lz4.block
@@ -274,6 +319,50 @@ class RPGMakerInstallTest(TempDirTest):
         self.assertEqual(set(got), {"はじまりの村", "アリス", "こんにちは\\C[2]", "はい", "いいえ", "ひみつ", "まどの文字",
                                     "薬草", "体力を回復", "する", "テスト", "%1は倒れた！", "ラベル", "じっせき"})
 
+    def test_text_lines_include_tagged_comments(self):
+        """外掛從事件註解讀來顯示的標籤；一般的開發筆記不收。"""
+        comments = ["info:いりぐち,40 infoMove:50,-20", "<ActiveMessage:\\C[2]だれか いる！>", "あとで直す", "直す:あとで"]
+        self.write_data()
+        with open(os.path.join(self.web, "data", "CommonEvents.json"), "w", encoding="utf-8") as f:
+            json.dump([{"list": [{"code": 408 if i else 108, "parameters": [s]} for i, s in enumerate(comments)]}], f)
+        got = set(rpgmaker_text.lines(self.web))
+        self.assertLessEqual({"いりぐち", "\\C[2]だれか いる！"}, got)
+        self.assertFalse([s for s in got if "直す" in s or "あとで" in s or "info" in s])
+
+    def test_text_lines_include_notes_choice_lists_and_template_strings(self):
+        self.write_data()
+        for name, doc in {"Items": [None, {"name": "草", "note": "メモは見えない\n<itemCategory:たべもの>\n<profile:いちぎょう\nにぎょう>"}],
+                          "Map002": {"events": [None, {"note": "<cp: みせ>", "pages": []}]},
+                          "CommonEvents": [{"list": [{"code": 356, "parameters": ["Choice set たたかう,にげる"]},
+                                                     {"code": 356, "parameters": ['ADD "まだ あきらめない" 1']}]}]}.items():
+            with open(os.path.join(self.web, "data", name + ".json"), "w", encoding="utf-8") as f:
+                json.dump(doc, f)
+        touch(os.path.join(self.web, "js", "plugins", "x.js"), "draw(`のこり${f({a: 1})}びょう`)".encode())
+        got = set(rpgmaker_text.lines(self.web, [{"name": "x", "status": True, "parameters": {}}]))
+        self.assertLessEqual({"たべもの", "いちぎょう", "にぎょう", "みせ", "たたかう", "にげる", "まだ あきらめない", "のこり", "びょう"}, got)
+        self.assertFalse([s for s in got if "メモ" in s or "$" in s])
+
+    def test_text_lines_include_scenario_files_and_own_scripts(self):
+        for path, text in {
+                "scenario/Scenario.json": json.dumps({"ep1": [{"code": 401, "parameters": ["なかないで"]},
+                                                              {"code": 101, "parameters": ["f", 0, 0, 2, "王女"]}]}),
+                "index.html": '<script src="js/rpg_core.js"></script><script src="js/own.js"></script>',
+                "js/rpg_core.js": "a('エンジン')", "js/unused.js": "a('つかわない')",
+                "js/own.js": "load('Note/' + f + '.txt'); a('おしらせ\\nふたつめ')",
+                "Note/book.txt": "ほんの一行目\n====\nにぎょうめ"}.items():
+            path = os.path.join(self.web, *path.split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            touch(path, text.encode())
+        self.assertEqual(set(rpgmaker_text.lines(self.web)),
+                         {"なかないで", "王女", "おしらせ", "ふたつめ", "ほんの一行目", "にぎょうめ"})
+
+    def test_text_lines_include_localization_plugin_language_file(self):
+        touch(os.path.join(self.web, "jp.json"), json.dumps({"npc": {"01": "こんにちは"}, "list": ["さようなら"]}).encode())
+        touch(os.path.join(self.web, "en.json"), json.dumps({"npc": {"01": "ほかのことば"}}).encode())
+        plugin = {"name": "IAVRA_MasterLocalization", "status": True,
+                  "parameters": {"Languages": "jp, en", "File Path": "{lang}.json"}}
+        self.assertEqual(set(rpgmaker_text.lines(self.web, [plugin])), {"こんにちは", "さようなら"})   # 只讀預設語言
+
     def test_install_translates_everything_before_enabling_plugin(self):
         self.write_data()
         seen = []
@@ -306,17 +395,46 @@ class RPGMakerInstallTest(TempDirTest):
             with open(out, encoding="utf-8") as f:
                 self.assertNotIn("アリスは走る", json.load(f))
             return {"stopped": False, "failed": 0}      # 沒重翻成
-        rpgmaker.translate_consistently(self.web, ["アリス", "アリスは走る"], translate, log=lambda m: None)
-        self.assertEqual(calls, [{"アリス": "艾莉絲"}])
+        names.translate_consistently(store, ["アリス"], ["アリス", "アリスは走る"], translate, log=lambda m: None)
+        self.assertEqual(calls, [{"アリス": "艾莉絲"}] * 2)     # 翻完再對一次名詞：沒重翻成的多試一次
         with open(store, encoding="utf-8") as f:
             got = json.load(f)
         self.assertEqual((got["アリス"], got["アリスは走る"]), ("艾莉絲", "阿里斯在跑"))   # 重翻失敗就放回舊的
+
+    def test_frequent_nouns_are_unified_after_translation(self):
+        """名牌以外的片假名詞：全部翻完後以主流叫法為準，只重翻叫法不同的；擬聲詞、看不準的不管。"""
+        store = os.path.join(self.d, "t.json")
+        first = {"スライム": "史萊姆怪"} | {f"スライム{w}": f"史萊姆{w}" for w in "甲乙丙丁戊己"} | {"スライム庚": "黏液庚"}
+        first |= {f"ドキドキ{w}": f"{v}{w}" for w, v in zip("甲乙丙丁戊", ("心跳", "緊張", "忐忑", "怦怦", "小鹿"))}
+        lines, calls = [k for k in first if k != "スライム"], []
+
+        def translate(ls, out, log, glossary=None):
+            got = formats.read_json(out) if os.path.exists(out) else {}
+            todo = [k for k in ls if got.get(k, k) == k]
+            calls.append(todo)
+            for k in todo:
+                got[k] = first[k].replace("黏液", (glossary or {}).get("スライム", "黏液"))
+            formats.write_json_atomic(out, got)
+            return {"stopped": False, "failed": 0}
+        names.translate_consistently(store, [], lines, translate, log=lambda m: None)
+        self.assertEqual(calls, [lines, ["スライム"], ["スライム庚"]])
+        got = formats.read_json(store)
+        self.assertEqual((got["スライム"], got["スライム庚"], got["ドキドキ甲"]), ("史萊姆", "史萊姆庚", "心跳甲"))
 
     def test_name_matching_avoids_partial_words(self):
         self.assertFalse(names.usable("あい"))             # 會誤中「あいつ」
         self.assertFalse(names.usable("勇者"))
         m = {"ミア": "米婭", "プレミアムだ": "是高級品", "ミアだ": "是蜜雅"}
         self.assertEqual(names.unify(["ミア"], m), ({"ミア": "米婭"}, {"ミアだ"}))
+
+    def test_unify_keeps_the_full_name_when_variants_only_share_a_part(self):
+        # 幾種叫法只有「萊姆」兩個字相同：不能拿半個名字當譯名，那會把原本完整的也改壞
+        out = ["史萊姆來了", "萊姆跑了", "綠萊姆跳起來", "史萊姆睡著", "小萊姆哭", "大萊姆笑"]
+        m = {f"スライム{i}だ": v for i, v in enumerate(out)} | {"スライム": "史萊姆"} | {f"別{i}": "別的句子" for i in range(9)}
+        for people, words in ((["スライム"], []), ([], ["スライム"])):
+            terms, redo = names.unify(people, m, words)
+            self.assertEqual(terms, {"スライム": "史萊姆"})
+            self.assertEqual(len(redo), 4)
 
     def test_unreadable_plugins_js_is_left_untouched(self):
         with open(self.plugins_js, "w", encoding="utf-8") as f:
@@ -410,15 +528,21 @@ NODE_HARNESS = textwrap.dedent(r"""
         Window_Base.prototype.actorName = () => "アリス";
         function Bitmap() {}
         Bitmap.prototype.drawText = function (t) { return t; };
+        global.CanvasRenderingContext2D = function () {};
+        CanvasRenderingContext2D.prototype.fillText = function (t) { this.used = this.font; return t; };
         Bitmap.prototype.fontFace = "GameFont";
         Bitmap.prototype._makeFontNameText = function () { return "28px " + this.fontFace; };
-        const TextManager = { message: () => "%1は%2を見つけた！" };
+        const TextManager = { message: () => "%1は%2を見つけた！", command: () => "くすり" };
         const DataManager = { onLoad() {} };
         // 別的外掛在翻譯外掛載入前先抓住原版函式，再覆寫子類別：對話不會經過 Window_Base 的新版
         const early = Window_Base.prototype.convertEscapeCharacters;
         Window_Message.prototype.convertEscapeCharacters = function (t) { return "<" + early.call(this, t) + ">"; };
         window.Window_Base = Window_Base;
         window.Window_Message = Window_Message;
+        // 多語言外掛：控制碼展開時才把「#{key}」換成日文台詞
+        function Window_Localized() {}
+        Window_Localized.prototype.convertEscapeCharacters = t => t.replace("#{item}", "くすり");
+        window.Window_Localized = Window_Localized;
         Object.assign(global, { Window_Base, Window_Message, Window_Selectable, Scene_Base, Bitmap, TextManager, DataManager });
         eval(fs.readFileSync(file, "utf8"));
 
@@ -428,6 +552,12 @@ NODE_HARNESS = textwrap.dedent(r"""
         const bmp = new Bitmap();
         out.font = [bmp._makeFontNameText(), bmp.fontFace];
         out.bitmapMiss = new Bitmap().drawText("知らない");
+        out.canvas = new CanvasRenderingContext2D().fillText("くすり", 0, 0);   // 外掛直接畫在畫布上
+        const ctx = new CanvasRenderingContext2D();
+        ctx.font = "24px rmmz-mainfont";
+        ctx.fillText("くすり", 0, 0);
+        out.canvasFont = [ctx.used, ctx.font];
+        out.localized = new Window_Localized().convertEscapeCharacters("#{item}");
         out.tag = window.MTT.translate("\\n<アリス>アリス");
         const empty = [null];
         Object.assign(window, { $dataActors: [null, { name: "アリス" }], $dataEnemies: empty, $dataItems: [null, { name: "くすり" }],
@@ -436,9 +566,22 @@ NODE_HARNESS = textwrap.dedent(r"""
         DataManager.onLoad(window.$dataSkills);
         out.skill = window.$dataSkills[1];
         out.composed = w.drawText(TextManager.message().replace("%1", "アリス").replace("%2", "くすり"));
+        out.command = [TextManager.command(), w.drawText(TextManager.command())];
         out.hit = w.convertEscapeCharacters("はい");
         out.lines = w.convertEscapeCharacters("はい\nいいえ");
+        out.rejoined = w.convertEscapeCharacters("アリス\nきょうはとても\\C[2]いい\n　てんき\\C[0]です。\nはい");
         out.captured = new Window_Message().convertEscapeCharacters("はい");
+        // 外掛把名稱填進範本（「_nameを_num個手に入れた！」）再分行顯示
+        out.template = w.drawText("\\FS[28]「\\I[5]くすり」を\\C[14]3個\\C[0]手に入れた！");
+        out.expanded = w.drawText("クリアタイム　12.s");          // 外掛自己把 \\V[n] 換成數字才畫
+        out.shortTemplate = w.drawText("あと 1723exp");
+        out.label = w.drawText(" スキルP：30");                // 程式寫成 "スキルP：" + 數字
+        out.preconverted = [w.convertEscapeCharacters("\x1bC[2]はい\x1bC[0]"), w.convertEscapeCharacters("\x1bC[2]しらない")];
+        out.templateDesc = w.drawText("\\C[6]はい");
+        const held = [0, "くすり", 30, "しらない", "王国", "\\C[2]くすり"];
+        global.$gameVariables = { value: n => held[n] };
+        out.variables = w.convertEscapeCharacters("\\v[1]/\\V[2]/\\V[3]/\\V[4]/\\V[5]/\\V[\\V[1]]");
+        out.held = held[1];
         out.joined = w.drawText("\\C[2]くすり：\\C[0]はい 30");
         out.joinedMiss = w.drawText("\\C[2]くすり：\\C[0]しらない");
         out.first = w.drawText("こんにちは");               // 先顯示原文、背景送出
@@ -483,7 +626,10 @@ class PluginScriptTest(TempDirTest):
     def test_translation_logic(self):
         with open(os.path.join(self.d, "mtt_translation.json"), "w", encoding="utf-8") as f:
             json.dump({"はい": "是", "いいえ": "否", "アリス": "愛麗絲", "くすり": "藥", "は唱えた！": "詠唱了！",
-                       "%1は%2を見つけた！": "%1找到了%2！", "さようなら": "さようなら"}, f, ensure_ascii=False)
+                       "%1は%2を見つけた！": "%1找到了%2！", "あと %1exp": "還差 %1exp", "スキルP：": "技能點：",
+                       "クリアタイム　\\V[3].s": "通關時間　\\V[3].秒", "さようなら": "さようなら",
+                       "きょうはとても\\C[2]いいてんき\\C[0]です。": "今天的\\C[2]天氣真的非常非常\\C[0]好。",
+                       "「\\I[_icon]_name」を\\C[14]_num個\\C[0]手に入れた！\\n\\C[6]_desc1": "獲得\\C[14]_num個\\C[0]「\\I[_icon]_name」！\\n\\C[6]_desc1"}, f, ensure_ascii=False)
         harness = os.path.join(self.d, "harness.js")
         with open(harness, "w", encoding="utf-8") as f:
             f.write(NODE_HARNESS)
@@ -496,9 +642,23 @@ class PluginScriptTest(TempDirTest):
         self.assertIn("\\n<愛麗絲>", out["tag"])           # 名牌裡的名字也換
         self.assertEqual(out["font"], ['28px "Microsoft JhengHei", GameFont', "GameFont"])   # 統一字型，不改遊戲的設定值
         self.assertEqual((out["skill"]["message1"], out["skill"]["name"]), ("詠唱了！", "ファイア"))  # 名稱不動
+        self.assertEqual(out["template"], "\\FS[28]獲得\\C[14]3個\\C[0]「\\I[5]藥」！")
+        self.assertEqual(out["expanded"], "通關時間　12.秒")
+        self.assertEqual((out["shortTemplate"], out["label"]), ("還差 1723exp", " 技能點：30"))
+        self.assertEqual(out["preconverted"], ["\\C[2]是\\C[0]", "\x1bC[2]しらない"])     # 外掛先展開過控制碼
+        self.assertEqual(out["templateDesc"], "\\C[6]是")
         self.assertEqual(out["composed"], "愛麗絲找到了藥！")      # 執行中組出來的句子
+        self.assertEqual(out["canvas"], "藥")
+        self.assertEqual(out["canvasFont"], ['24px "Microsoft JhengHei", rmmz-mainfont', "24px rmmz-mainfont"])  # 畫完換回來
+        self.assertEqual(out["localized"], "藥")
+        self.assertEqual(out["command"], ["くすり", "藥"])        # 戰鬥外掛拿指令名稱挑圖檔：值不動，畫出來才換
         self.assertEqual(out["lines"], "是\n否")                 # 整段沒有但逐行都有
+        # 遊戲自己斷成兩行的句子：接回去查，再照原本的行寬斷開
+        self.assertEqual(out["rejoined"], "愛麗絲\n今天的\\C[2]天氣真的非常\n非常\\C[0]好。\n是")
         self.assertEqual(out["captured"], "<是>")                # 外掛覆寫過的對話視窗也要翻
+        # 台詞存在變數裡：只換顯示的字；數字、沒有假名、查不到的照舊交給遊戲展開，變數的值不動
+        self.assertEqual(out["variables"], "藥/\\V[2]/\\V[3]/\\V[4]/\\C[2]藥/\\V[藥]")
+        self.assertEqual(out["held"], "くすり")
         self.assertEqual(out["joined"], "\\C[2]藥：\\C[0]是 30")   # 幾段接起來顯示：分段查
         self.assertIn("しらない", out["joinedMiss"])              # 有一段查不到就不亂拼
         self.assertEqual((out["first"], out["later"]), ("こんにちは", "譯:こんにちは"))
@@ -514,6 +674,21 @@ class PluginScriptTest(TempDirTest):
         self.assertNotIn("壊れたセリフ", out["saved"])
         self.assertEqual(out["calls"].count("こんにちは"), 1)
         self.assertNotIn("オフライン", out["calls"])               # 離線後不會每次都重試
+
+
+class UnityDllStrings(unittest.TestCase):
+    def test_user_strings(self):
+        """相鄰的字串不可以黏在一起；長字串的長度欄位是 2 位元組。"""
+        import struct
+        from games.unity_text import _dll_strings
+        texts = ["はい……", "x", "合成「かな」" * 20]
+        heap = b"\0"
+        for t in texts:
+            raw = t.encode("utf-16-le") + b"\1"
+            heap += (bytes([len(raw)]) if len(raw) < 0x80 else (len(raw) | 0x8000).to_bytes(2, "big")) + raw
+        streams = struct.pack("<II", 48, 4) + b"#~\0\0" + struct.pack("<II", 52, len(heap)) + b"#US\0"
+        root = b"BSJB" + struct.pack("<HHII", 1, 1, 0, 4) + b"v4\0\0" + struct.pack("<HH", 0, 2) + streams
+        self.assertEqual(list(_dll_strings(b"MZ??" + root.ljust(52, b"\0") + heap)), texts)
 
 
 if __name__ == "__main__":

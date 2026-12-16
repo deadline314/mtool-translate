@@ -14,7 +14,7 @@ import zipfile
 from runtime import resource_path
 from translator import read_json
 
-from . import unity_text
+from . import names, unity_text
 from .base import Adapter, InstallError, cache_dir, download, exists, listdir
 
 PACKAGES = {
@@ -73,6 +73,20 @@ def unity_version(data_dir):
     return ""
 
 
+# BepInEx 6（be.793）內附的 Cpp2IL 讀得懂的 IL2CPP metadata 版本上限；更新的 Unity（6000.6 是 108）裝了也載不起來
+MAX_METADATA = 106
+
+
+def metadata_version(data):
+    """IL2CPP 的 global-metadata.dat 版本；讀不到或被加密（開頭不是 AF 1B B1 FA）回傳 0。"""
+    try:
+        with open(os.path.join(data, "il2cpp_data", "Metadata", "global-metadata.dat"), "rb") as f:
+            head = f.read(8)
+    except OSError:
+        return 0
+    return struct.unpack("<i", head[4:])[0] if len(head) == 8 and head[:4] == b"\xaf\x1b\xb1\xfa" else 0
+
+
 def detect(folder):
     """是 Unity 遊戲就回傳 dict(il2cpp, bits, version)，不是回傳 None。"""
     if not exists(folder, "UnityPlayer.dll"):
@@ -86,7 +100,8 @@ def detect(folder):
         version = unity_version(data)
     except (OSError, struct.error):
         return None
-    return dict(il2cpp=exists(folder, "GameAssembly.dll"), bits=bits, version=version)
+    il2cpp = exists(folder, "GameAssembly.dll")
+    return dict(il2cpp=il2cpp, bits=bits, version=version, metadata=metadata_version(data) if il2cpp else 0)
 
 
 def font_for(version):
@@ -203,15 +218,13 @@ def install(folder, info, lang="zh-TW", url=SERVER_URL, log=print):
         src = font_file(name, log) if name else ""
         if src:
             shutil.copy2(src, os.path.join(folder, name))
-            # 整段換字型（只補缺字的話同一行會忽大忽小）。不能同時設成備援：同一包 Unity 不給載入第二次
-            tmp_font = f"OverrideFontTextMeshPro={name}"
+            # 只補缺字：整段換字型會改掉遊戲原本的字體和字距，版面容易跑掉
+            tmp_font = f"FallbackFontTextMeshPro={name}"
         cfg = os.path.join(folder, "BepInEx", "config", "AutoTranslatorConfig.ini")
         os.makedirs(os.path.dirname(cfg), exist_ok=True)
         with open(cfg, "w", encoding="utf-8") as f:
-            # IL2CPP 版把 Font.CreateDynamicFontFromOSFont 裁掉了，設 OverrideFont 會讓介面元件處理失敗、整個不翻；
-            # 不設的話遊戲的動態字型缺字時，Unity 會自己找系統字型補上
-            ugui_font = "" if info["il2cpp"] else "OverrideFont=Microsoft JhengHei"
-            f.write(CONFIG.format(lang=lang, url=url, tmp_font=tmp_font, ugui_font=ugui_font))
+            # 不設 OverrideFont：遊戲的動態字型缺字時 Unity 會自己找系統字型補，字體大小維持原樣
+            f.write(CONFIG.format(lang=lang, url=url, tmp_font=tmp_font, ugui_font=""))
     except OSError as e:
         raise InstallError(f"寫入遊戲資料夾失敗（遊戲開著或沒有權限？）：{e}") from e
     kind = "IL2CPP" if info["il2cpp"] else "Mono"
@@ -239,8 +252,17 @@ def _put(text, key, value, after):
     return re.sub(rf"^{after}=.*$", lambda m: f"{m.group()}\n{key}={value}", text, count=1, flags=re.M)
 
 
+def _keep_game_font(text):
+    """以前把我們的 arialuni 字型包設成整段替換；改成備援，遊戲原本的字體和大小不變。同一包不能兩邊都設。"""
+    override = _setting(text, "OverrideFontTextMeshPro")
+    if override.startswith("arialuni_sdf") and not _setting(text, "FallbackFontTextMeshPro"):
+        text = _put(text, "FallbackFontTextMeshPro", override, after="OverrideFontTextMeshPro")
+        text = _put(text, "OverrideFontTextMeshPro", "", after="OverrideFont")
+    return text
+
+
 def repair_config(path, il2cpp, version=""):
-    """以前裝的設定補正：翻譯中心沒開也要能翻、字型統一、IL2CPP 不能換介面字型。只動接到翻譯中心的設定，別人自訂的不碰。"""
+    """以前裝的設定補正：翻譯中心沒開也要能翻、字型改回只補缺字。只動接到翻譯中心的設定，別人自訂的不碰。"""
     with open(path, encoding="utf-8-sig") as f:
         old = text = f.read()
     if _setting(text, "Endpoint") != "CustomTranslate" or SERVER_URL not in text:
@@ -252,17 +274,38 @@ def repair_config(path, il2cpp, version=""):
         for key, value in (("FallbackFontTextMeshPro", fallback), ("OverrideFontTextMeshPro", override)):
             if value.startswith("arialuni_sdf"):
                 text = _put(text, key, "", after="OverrideFont")
-    elif fallback and override in ("", fallback):
-        text = _put(text, "OverrideFontTextMeshPro", fallback, after="FallbackFontTextMeshPro")
-        text = _put(text, "FallbackFontTextMeshPro", "", after="OverrideFontTextMeshPro")
+    else:
+        text = _keep_game_font(text)
     text = re.sub(r"^Language=zh[ \t]*$", "Language=zh-TW", text, flags=re.M)      # Google 不認得 zh
-    if il2cpp:
-        text = re.sub(r"^OverrideFont=Microsoft JhengHei[ \t]*$", "OverrideFont=", text, flags=re.M)
+    text = re.sub(r"^OverrideFont=Microsoft JhengHei[ \t]*$", "OverrideFont=", text, flags=re.M)
     if text == old:
         return False
     with open(path, "w", encoding="utf-8") as f:
         f.write(text)
     return True
+
+
+def go_offline(cfg, folder, version, log=print):
+    """只用本地模型：遊戲中不再連任何翻譯服務（別人裝的 XUnity 多半設成 Google 翻英文），畫面文字全靠預翻檔。原設定留備份。"""
+    with open(cfg, encoding="utf-8-sig") as f:
+        old = text = f.read()
+    text = _put(text, "FallbackEndpoint", "", after="Endpoint")
+    for key, value in (("Endpoint", ""), ("Language", "zh-TW")):
+        text = _put(text, key, value, after=key)
+    text = re.sub(r"^OverrideFont=Microsoft JhengHei[ \t]*$", "OverrideFont=", text, flags=re.M)     # 以前版本設的
+    text = _keep_game_font(text)
+    if not is_unity6(version) and not _setting(text, "FallbackFontTextMeshPro") and \
+            not _setting(text, "OverrideFontTextMeshPro") and font_for(version):
+        name = font_for(version)
+        src = font_file(name, log)
+        if src:
+            shutil.copy2(src, os.path.join(folder, name))
+            text = _put(text, "FallbackFontTextMeshPro", name, after="OverrideFont")
+    if text != old:
+        if not os.path.exists(cfg + ".mtt-backup"):
+            shutil.copy2(cfg, cfg + ".mtt-backup")
+        with open(cfg, "w", encoding="utf-8") as f:
+            f.write(text)
 
 
 def pretranslate(folder, translate, log=print):
@@ -275,11 +318,13 @@ def pretranslate(folder, translate, log=print):
     if not todo:
         return "，資料裡找不到可預翻的文字（遊戲中即時翻譯）"
     log(f"共 {len(todo):,} 行文字")
-    with open(cfg, encoding="utf-8-sig") as f:
-        lang = _setting(f.read(), "Language") or "zh-TW"
     base = os.path.join(folder, "AutoTranslator" if os.path.basename(cfg) == "Config.ini" else "BepInEx")
     store = os.path.join(base, TRANSLATION_FILE)
-    result = translate(todo, store, log)
+    result = names.translate_consistently(store, [], todo, translate, log)
+    if result.get("local_only"):
+        go_offline(cfg, folder, (detect(folder) or {}).get("version", ""), log)
+    with open(cfg, encoding="utf-8-sig") as f:
+        lang = _setting(f.read(), "Language") or "zh-TW"
     n = unity_text.write_xunity(os.path.join(base, "Translation", lang, "Text", "mtt_pretranslated.txt"), found, read_json(store))
     if result.get("stopped"):
         raise InstallError("翻譯中斷了；已翻好的存著，下次會接著翻")
@@ -303,6 +348,8 @@ class UnityAdapter(Adapter):
     def unsupported_reason(self, game):
         if game.info["il2cpp"] and game.info["bits"] != "x64":
             return "32 位元 IL2CPP 的 Unity 遊戲還沒支援，改用 LunaTranslator 的畫面辨識"
+        if game.info.get("metadata", 0) > MAX_METADATA:
+            return f"Unity 版本太新（IL2CPP metadata {game.info['metadata']}），BepInEx 還載不起來，等它更新"
         return None
 
     def install(self, game, log=print, translate=None):

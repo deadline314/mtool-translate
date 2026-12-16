@@ -8,7 +8,7 @@
 3. 還原：刪掉解開的資料夾、封包改回原名（資料夾版遊戲則把 _mtt_wolf/original 的原檔放回去）。
 
 不能自動翻的情況（直接告訴使用者，不做出壞掉的翻譯）：
-- WOLF 2.x 與資料是 Shift-JIS 的遊戲：「你、她、嗎」這類字存不進去。
+- 2.2 以前的 WOLF：不會自動載入遊戲旁邊的字型（2.x 的 Shift-JIS 資料要靠自製字型顯示中文，見 wolf_sjis.py）。
 - 新版 WOLF Pro（3.5 以後）：加了防解包機制，解開的資料遊戲不讀。
 工具：UberWolf / WolfTL（Sinflower，MIT 授權），第一次用時下載到 downloads/。
 """
@@ -23,6 +23,7 @@ import sys
 from translator import read_json, write_json_atomic
 from translator.text import needs_translation
 
+from . import names, wolf_sjis
 from .base import Adapter, InstallError, download, exists, listdir
 from .others import MTOOL_HINT
 from .rpgmaker import mtool_maps
@@ -39,6 +40,7 @@ STATE_FILE = "state.json"
 CHINESE_FONT = "Microsoft JhengHei"      # Windows 內建；遊戲原本的日文字型多半缺繁中字
 # ponytail: 依實測（3.207 可以、3.717 不行）抓 3.5 為界；UberWolf 支援新版保護後再放寬
 PRO_LIMIT = 3.5
+SJIS_FROM = 2.2
 TOOL_TIMEOUT = 1800                      # 整包 Data.wolf 可能好幾 GB
 SPACE_FACTOR = 1.2                       # 整包解開前要有的空間：封包大小 × 這個倍數
 
@@ -226,7 +228,7 @@ class Dump:
                     seen.setdefault(s, None)
         return list(seen)
 
-    def apply(self, mapping, font=CHINESE_FONT):
+    def apply(self, mapping, font=CHINESE_FONT, sjis=False):
         """把每一行換成譯文（保留原本的換行與行首空白），換字型，存回檔案。回傳換掉的行數。"""
         changed = 0
 
@@ -243,9 +245,10 @@ class Dump:
                     out.append(part)
             return "".join(out)
 
-        for box, i in self._slots():
-            box[i] = tr(box[i])
         game = self.files.get(self.game_json)
+        for box, i in self._slots():
+            if not (sjis and box is game):      # 視窗標題用的是系統字型，借來的編碼會變成亂碼
+                box[i] = tr(box[i])
         if game is not None and font:
             if not any(c in game.get("MainFont", "").lower() for c in CHINESE_FONTS):
                 game["MainFont"] = font
@@ -349,6 +352,9 @@ def unpack(root, layout, log):
 def restore(root, layout, log=print):
     """回到安裝前：封包改回原名、刪掉解開的資料夾；資料夾版遊戲放回原檔。"""
     data = os.path.join(root, "Data")
+    font = os.path.join(root, wolf_sjis.FONT_FILE)
+    if os.path.exists(font):
+        os.remove(font)
     if layout == "top" or exists(root, "Data.wolf" + BACKUP):
         if exists(root, "Data.wolf" + BACKUP):
             shutil.rmtree(data, ignore_errors=True)
@@ -380,10 +386,7 @@ def install(root, info, translate, log=print, src_lang="ja"):
         marker = os.path.join(original, "BasicData", "CommonEvent.dat")
         if not os.path.exists(marker):
             raise InstallError("解開的資料裡沒有 BasicData/CommonEvent.dat，可能是不支援的封裝方式")
-        if not is_utf8(marker):
-            reason = "這款的資料是舊格式（Shift-JIS），中文字存不進去。" + SJIS_HINT
-            _write_state(root, unsupported=reason)
-            raise InstallError(reason)
+        sjis = not is_utf8(marker)
         dump_root = _work(root, "dump")
         shutil.rmtree(dump_root, ignore_errors=True)
         log("抽出遊戲文字…")
@@ -398,11 +401,20 @@ def install(root, info, translate, log=print, src_lang="ja"):
             write_json_atomic(out_path, known)
             log(f"沿用 MTool 翻譯檔：{len(seeded):,} 行")
         log(f"共 {len(lines):,} 行要翻")
-        result = translate(lines, out_path, log)
+        result = names.translate_consistently(out_path, [], lines, translate, log)
         if result.get("stopped"):
             raise InstallError("翻譯中斷了；已翻好的存著，下次會接著翻")
         mapping = read_json(out_path)
-        changed = dump.apply(mapping)
+        if sjis:
+            used = set()
+            for path in dump.files:
+                with open(path, encoding="utf-8") as f:
+                    used.update(f.read())
+            codes = wolf_sjis.borrow([mapping.get(s, s) for s in lines], used)
+            wolf_sjis.make_font(wolf_sjis.system_font(), os.path.join(root, wolf_sjis.FONT_FILE), codes)
+            table = str.maketrans(codes)
+            mapping = {k: v.translate(table) for k, v in mapping.items()}
+        changed = dump.apply(mapping, wolf_sjis.FAMILY if sjis else CHINESE_FONT, sjis)
         log("寫回遊戲資料…")
         _run("wolftl", ["--patch", original, dump_root], log)
         _copy_text_files(os.path.join(dump_root, "patched", "data"), os.path.join(root, "Data"))
@@ -432,18 +444,12 @@ class WolfAdapter(Adapter):
         return f"WOLF RPG Editor{' Pro' if game.info.get('pro') else ''}{f' {v:g}' if v else ''}"
 
     def unsupported_reason(self, game):
-        info, root = game.info, game.root
-        state = read_state(root)
-        if state.get("unsupported"):
-            return state["unsupported"]
+        info = game.info
         v = info.get("version")
-        if v and v < 3:
-            return "WOLF 2.x 的資料是 Shift-JIS，中文字存不進去。" + SJIS_HINT
+        if v and v < SJIS_FROM:
+            return f"WOLF {v:g} 太舊，資料是 Shift-JIS，中文字存不進去。" + SJIS_HINT
         if info.get("pro") and v and v >= PRO_LIMIT:
             return f"WOLF Pro {v:g} 有防解包保護，改過的資料遊戲不讀。" + SJIS_HINT
-        dat = os.path.join(root, "Data", "BasicData", "CommonEvent.dat")
-        if layout_of(root) == "loose" and os.path.exists(dat) and not is_utf8(dat):
-            return "這款的資料是舊格式（Shift-JIS），中文字存不進去。" + SJIS_HINT
         return None
 
     def is_installed(self, game):

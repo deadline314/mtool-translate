@@ -79,6 +79,20 @@ def active_object(*strings):
     return bytes(head) + struct.pack("<H", len(strings)) + b"".join(map(z, strings)) + b"TAIL"
 
 
+def list_object(*lines):
+    extension = bytearray(ct.LIST_TEXT)
+    struct.pack_into("<H", extension, ct.LIST_COUNT, len(lines))
+    body = b"".join(map(z, lines))
+    struct.pack_into("<I", extension, 0, len(extension) + len(body))
+    head = bytearray(60)
+    struct.pack_into("<I", head, 0, 60 + len(extension) + len(body))
+    struct.pack_into("<H", head, ct.EXTENSION_AT, 60)
+    return bytes(head) + extension + body
+
+
+SCRIPT = ("[CG]026", "//", "おはようございます", "[VOICE]こえ", "ひみつの合言葉", "", "[END]")
+
+
 def make_exe(path, magic=b"PAMU", break_checksum=False):
     codec = ct.Codec(NAMES, 291)
 
@@ -87,14 +101,16 @@ def make_exe(path, magic=b"PAMU", break_checksum=False):
 
     objects = b""
     for handle, kind, data in ((0, 3, text_object("せっていをほぞんする\r\nよろしいですか")),
-                               (1, 2, active_object("とびらをしらべるぞ")), (2, 2, active_object("ひみつの合言葉"))):
+                               (1, 2, active_object("とびらをしらべるぞ")), (2, 2, active_object("ひみつの合言葉")),
+                               (3, 33, list_object(*SCRIPT))):
         objects += chunk(ct.OBJ_HEADER, 3, struct.pack("<Hh", handle, kind) + bytes(12)) \
             + chunk(ct.OBJ_DATA, 3, data) + chunk(ct.LAST, 0, b"")
     font = bytes(12) + struct.pack("<5i8B", -30, 0, 0, 0, 400, 0, 0, 0, 128, 0, 0, 0, 0) + z("ＭＳ Ｐゴシック").ljust(64, b"\0")
     packed = zlib.compress(font, 9)
-    extension = struct.pack("<hHIII", -(16 + len(z("Surface.mfx"))), 12, 0, 0, 0) + z("Surface.mfx")
-    covered = (chunk(ct.EXE_PATH, 1, z("x.exe")) + chunk(ct.EXTENSIONS, 1, struct.pack("<HH", 1, 1) + extension)
-               + chunk(ct.OBJECTS, 0, struct.pack("<I", 3) + objects)
+    extension = b"".join(struct.pack("<hHIII", -(16 + len(z(n))), h, 0, 0, 0) + z(n)
+                         for n, h in (("Surface.mfx", 12), ("kclist.mfx", 1)))
+    covered = (chunk(ct.EXE_PATH, 1, z("x.exe")) + chunk(ct.EXTENSIONS, 1, struct.pack("<HH", 2, 2) + extension)
+               + chunk(ct.OBJECTS, 0, struct.pack("<I", 4) + objects)
                + chunk(ct.FRAME, 0, chunk(0x3335, 1, z("場面")) + chunk(ct.EVENTS, 3, events_data()) + chunk(ct.LAST, 0, b"")))
     value = ct.checksum(covered) ^ 0xD ^ break_checksum
     data = (chunk(ct.APP_NAME, 1, z(NAMES[0])) + chunk(ct.COPYRIGHT, 1, z(NAMES[1])) + chunk(ct.EDITOR_PATH, 1, z(NAMES[2]))
@@ -112,7 +128,7 @@ def make_exe(path, magic=b"PAMU", break_checksum=False):
 
 
 TR = {"{0}でジャンプする": "按{0}就能夠跳得非常非常遠", "ながおしでつよくなる": "長按變強", "とびらをしらべるぞ": "查看門",
-      "せっていをほぞんする": "儲存設定", "よろしいですか": "確定嗎"}
+      "せっていをほぞんする": "儲存設定", "よろしいですか": "確定嗎", "おはようございます": "早安"}
 
 
 def translate(lines, out_path, log):
@@ -156,6 +172,8 @@ class ClickteamTest(unittest.TestCase):
             self.assertEqual(ct._alt_strings(objects[1])[0][1].rstrip(), "查看門")
             self.assertEqual(len(objects[1]), len(active_object("とびらをしらべるぞ")))
             self.assertEqual(ct._alt_strings(objects[2])[0][1], "ひみつの合言葉")
+            lines = ["早安" if x == "おはようございます" else x for x in SCRIPT]
+            self.assertEqual(objects[3], list_object(*lines))  # 指令行與長度欄位都要對
             font = zlib.decompress(f._raw(ct.FONTS)[1][16:])
             self.assertEqual((ct._unz(font, 40), struct.unpack_from("<i", font, 12)[0]), (ct.CHINESE_FONT, -27))
         self.assertTrue(self.read().endswith(b"END"))
@@ -173,6 +191,19 @@ class ClickteamTest(unittest.TestCase):
         self.assertEqual(apply(["あ", "い", None], "甲{0}"), ("あい{0}", True, ["甲", ""]))
         self.assertFalse(apply([None, "でとぶ"], "按{0}跳")[1])   # 變數前面沒有字串可以放「按」
         self.assertFalse(apply(["あ", None, "い", None, "う"], "{1}甲{0}")[1])
+
+    def test_outer_brackets_follow_the_original(self):
+        for source, translated, want in (
+                ("【ユキ】", "[小雪]", "【小雪】"),             # [ 開頭會被當成腳本指令
+                ("「おはよう」", "早安", "「早安」"),
+                ("「おはよう", "「早安」", "「早安"),             # 台詞接到下一行，還沒結束
+                ("またね」", "「再見」", "再見」"),
+                ("『本』", "「書」", "『書』"),
+                ("「斧」を手に入れた", "得到了「斧頭」", "得到了「斧頭」"),
+                ("斧を手に入れた", "[斧頭]到手了", "【斧頭】到手了"),
+                ("[↑]をおす", "[↑]按下", "[↑]按下"),
+                ("「」", "", "「」"), ("あ", "啊", "啊")):
+            self.assertEqual(ct.keep_brackets(source, translated), want)
 
     def test_unknown_or_damaged_files_are_refused_untouched(self):
         make_exe(self.exe, break_checksum=True)

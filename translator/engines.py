@@ -116,10 +116,10 @@ class OpenAICompatEngine(ChatEngine):
         self.headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self.model, self.temperature, self.timeout = model, temperature, timeout
 
-    def complete(self, system, user):
+    def complete(self, system, user, **options):
         _require_model(self.model)
         msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": user}]
-        data = {"model": self.model, "messages": msgs}  # 沒有系統提示的模型（例如混元翻譯）不送 system
+        data = {"model": self.model, "messages": msgs, **options}  # 沒有系統提示的模型（例如混元翻譯）不送 system
         if self.temperature is not None:
             data["temperature"] = self.temperature
         r = http_json(self.base + "/chat/completions", data, self.headers, self.timeout)
@@ -211,7 +211,14 @@ class SakuraEngine(LineEngine):
             user = f"根据以下术语表（可以为空）：\n{gpt_dict}\n将下面的日文文本根据对应关系和备注翻译成中文：{text}"
         else:
             system, user = self.SYSTEM, f"将下面的日文文本翻译成中文：{text}"
-        reply = self.chat.complete(system, user).strip("\n")
+        # 呻吟、拖長音會讓模型停不下來，一路寫到上下文滿：譯文不會比原文長多少，超過就截斷，
+        # 壓低重複再試一次。平常不壓：控制碼的 [[ ]] 也算重複，會被弄丟
+        limit = len(text) + 64
+        try:
+            reply = self.chat.complete(system, user, max_tokens=limit)
+        except TruncatedError:
+            reply = self.chat.complete(system, user, max_tokens=limit, frequency_penalty=0.5)
+        reply = reply.strip("\n")
         if self.traditional:
             reply = to_traditional(reply)
         if len(lines) == 1:

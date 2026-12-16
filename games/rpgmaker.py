@@ -154,31 +154,6 @@ def import_mtool_maps(folder, web, log=print):
     return added
 
 
-def translate_consistently(web, lines, translate, log=print):
-    """先翻人名、定下譯名，再翻全部：同一個人在整款遊戲裡叫法一致。回傳翻譯結果。"""
-    store = os.path.join(web, TRANSLATION_FILE)
-    people = [n for n in rpgmaker_text.names(web) if names.usable(n)]
-    mapping = read_json(store)
-    if any(n not in mapping for n in people):
-        result = translate(people, store, log)
-        if result.get("stopped"):
-            return result
-        mapping = read_json(store)
-    terms, redo = names.unify(people, mapping)
-    old = {k: mapping.pop(k) for k in redo}
-    mapping.update(terms)
-    write_json_atomic(store, mapping)
-    log(f"人名 {len(terms):,} 個；叫法不一致、重翻 {len(old):,} 條")
-    try:
-        return translate(lines, store, log, glossary=terms)
-    finally:
-        now = read_json(store)
-        wanted = set(lines)     # 整段的舊譯文不放回去：逐行的新譯文會接手；沒重翻成的單行才用舊的頂著
-        back = {k: v for k, v in old.items() if k in wanted and now.get(k, k) == k}
-        if back:
-            write_json_atomic(store, {**now, **back})
-
-
 def install(folder, info, log=print, translate=None):
     """translate：整批翻譯函式；沒給就只裝外掛、匯入 MTool 譯文。翻完才啟用外掛：中途停掉下次會接著翻。"""
     web = info["web"]
@@ -191,7 +166,8 @@ def install(folder, info, log=print, translate=None):
         if translate:
             lines = rpgmaker_text.lines(web, plugins)
             log(f"共 {len(lines):,} 行文字")
-            result = translate_consistently(web, lines, translate, log)
+            people = [n for n in rpgmaker_text.names(web) if names.usable(n)]
+            result = names.translate_consistently(os.path.join(web, TRANSLATION_FILE), people, lines, translate, log)
             if result.get("stopped"):
                 raise InstallError("翻譯中斷了；已翻好的存著，下次會接著翻")
             failed = result.get("failed", 0)

@@ -74,7 +74,9 @@ def chain_steps(settings, on_log=print):
         ids += [pid for pid in FREE_ORDER if pid == "google" or s["per_provider"].get(pid, {}).get("api_key")]
     steps = [(PROVIDER_BY_ID[i].name, lambda i=i: job_for(s, i)) for i in dict.fromkeys(ids)]
     import local_model  # 延後載入：沒用本地模型就不碰它
-    m = local_model.MODEL_BY_ID.get(s["local_model"]) if s["auto_chain"] else None
+    m = local_model.MODEL_BY_ID.get(s["local_model"]) if s["auto_chain"] or s["local_only"] else None
+    if s["local_only"]:
+        steps = []              # 沒選模型就沒有服務可用：寧可報錯，也不偷偷送到線上
     if m:
         steps.append((m.name, lambda: Job(local_model.make_engine(m, s["tgt_lang"], on_log, s["model_dir"]),
                                           replace(_config(s, local_model.PARALLEL, m.batch),
@@ -95,7 +97,8 @@ def translate_with_fallback(settings, entries, out_path, on_log=print, on_start=
     有沒翻成的行（例如控制碼被弄丟）也交給下一個重翻。on_start/on_end(job)：讓呼叫端登記，關閉時能停下。glossary：這款遊戲的人名譯名。
     keep_local：本地模型翻完不關（連續翻很多款時省下重新載入的時間），由呼叫端關。"""
     try:
-        return _run_chain(chain_steps(settings, on_log), entries, out_path, on_log, on_start, on_end, glossary or {})
+        result = _run_chain(chain_steps(settings, on_log), entries, out_path, on_log, on_start, on_end, glossary or {})
+        return {**result, "local_only": settings["local_only"]}
     finally:
         if not keep_local:
             stop_local()
