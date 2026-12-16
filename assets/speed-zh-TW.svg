@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 300" role="img" aria-labelledby="t d">
+  <title id="t">翻一整款 WOLF 遊戲（9,808 行）要多久</title>
+  <desc id="d">Google 一行一個請求約 50 分鐘；本地模型 Hy-MT2 1.8B 約 8.9 分鐘；本地模型 Sakura-GalTransl 7B 約 7 分鐘；Google 一次送 100 行約 0.5 分鐘。RX 9070 XT 實測。</desc>
+  <style>
+    .bg { fill: #ffffff; }
+    .title { fill: #191919; font: 700 20px "Microsoft JhengHei", "Noto Sans TC", sans-serif; }
+    .sub, .tick { fill: #666666; font: 400 13px "Microsoft JhengHei", "Noto Sans TC", sans-serif; }
+    .cat { fill: #191919; font: 400 15px "Microsoft JhengHei", "Noto Sans TC", sans-serif; }
+    .val { fill: #191919; font: 700 15px "Microsoft JhengHei", "Noto Sans TC", sans-serif; }
+    .grid { stroke: #e7e7e7; stroke-width: 1; }
+    .base { stroke: #666666; stroke-width: 1; }
+    .hi { fill: #257de0; }
+    .lo { fill: #b5b5b5; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #191919; }
+      .title, .cat, .val { fill: #efefef; }
+      .sub, .tick { fill: #9c9c9c; }
+      .grid { stroke: #303030; }
+      .base { stroke: #9c9c9c; }
+      .hi { fill: #338ced; }
+      .lo { fill: #5c5c5c; }
+    }
+  </style>
+  <rect class="bg" width="720" height="300" rx="12"/>
+  <text x="24" y="38" class="title">翻一整款 WOLF 遊戲（9,808 行）要多久</text>
+  <text x="24" y="60" class="sub">單位：分鐘，越短越好。RX 9070 XT 實測；藍色是推薦的本地模型</text>
+
+  <!-- 刻度：x = 250 + 分鐘 × 8 -->
+  <g class="tick" text-anchor="middle">
+    <line class="grid" x1="330" y1="80" x2="330" y2="262"/><text x="330" y="280">10</text>
+    <line class="grid" x1="410" y1="80" x2="410" y2="262"/><text x="410" y="280">20</text>
+    <line class="grid" x1="490" y1="80" x2="490" y2="262"/><text x="490" y="280">30</text>
+    <line class="grid" x1="570" y1="80" x2="570" y2="262"/><text x="570" y="280">40</text>
+    <line class="grid" x1="650" y1="80" x2="650" y2="262"/><text x="650" y="280">50</text>
+    <text x="250" y="280">0</text>
+  </g>
+
+  <!-- 長條：資料端 4px 圓角，貼齊基線 -->
+  <text x="236" y="107" class="cat" text-anchor="end">Google（一行一個請求）</text>
+  <path class="lo" d="M250 88 h396 a4 4 0 0 1 4 4 v20 a4 4 0 0 1 -4 4 h-396 z"/>
+  <text x="658" y="107" class="val">50</text>
+
+  <text x="236" y="149" class="cat" text-anchor="end">本地 Hy-MT2 1.8B</text>
+  <path class="lo" d="M250 130 h67 a4 4 0 0 1 4 4 v20 a4 4 0 0 1 -4 4 h-67 z"/>
+  <text x="329" y="149" class="val">8.9</text>
+
+  <text x="236" y="191" class="cat" text-anchor="end">本地 Sakura-GalTransl 7B</text>
+  <path class="hi" d="M250 172 h52 a4 4 0 0 1 4 4 v20 a4 4 0 0 1 -4 4 h-52 z"/>
+  <text x="314" y="191" class="val">7.0</text>
+
+  <text x="236" y="233" class="cat" text-anchor="end">Google（一次送 100 行）</text>
+  <path class="lo" d="M250 214 h0 a4 4 0 0 1 4 4 v20 a4 4 0 0 1 -4 4 h0 z"/>
+  <text x="264" y="233" class="val">0.5</text>
+
+  <line class="base" x1="250" y1="80" x2="250" y2="262"/>
+</svg>

@@ -1,8 +1,10 @@
-# 各引擎的做法與特例
+<p align="right"><b>English</b> | <a href="engines.zh-TW.md">繁體中文</a> | <a href="engines.zh-CN.md">简体中文</a></p>
 
-[← 回 README](../README.md)
+# How each engine is handled
 
-翻譯中心與 `batch_translate.py` 認出引擎後，會用下面的方式把翻譯裝進遊戲。所有改動都有備份，按「還原原版」可以復原。
+[← Back to README](../README.md)
+
+Once the translation center or `batch_translate.py` recognizes the engine, it installs the translation as described below. Every change is backed up, and "還原原版" (Restore original) undoes it.
 
 - [Unity](#unity)
 - [RPG Maker MV / MZ](#rpg-maker-mv--mz)
@@ -10,91 +12,91 @@
 - [Clickteam Fusion 2.5](#clickteam-fusion-25)
 - [TyranoScript](#tyranoscript)
 - [Pixel Game Maker MV](#pixel-game-maker-mv)
-- [不能自動翻的引擎](#不能自動翻的引擎)
-- [譯文存在哪裡](#譯文存在哪裡)
-- [常見問題](#常見問題)
+- [Engines that can't be translated automatically](#engines-that-cant-be-translated-automatically)
+- [Where translations are stored](#where-translations-are-stored)
+- [Troubleshooting](#troubleshooting)
 
 ## Unity
 
-- 安裝 BepInEx 與 [XUnity.AutoTranslator](https://github.com/bbepis/XUnity.AutoTranslator)，Mono 與 IL2CPP 都支援。
-- 從遊戲資料檔（場景、資源、`Assembly-CSharp.dll`、IL2CPP 中繼資料、StreamingAssets）抽出文字，整批翻好；遊戲一顯示就是中文。
-- **字型保留遊戲原本的樣子**：只有遊戲字型缺的字才補。
-  - TextMesh Pro：用對應 Unity 版本的 `arialuni_sdf_*` 字型包當備援字型。
-  - Unity 6：字型包會缺繁體字，改裝字型外掛 `mtt_font`，缺字用微軟正黑體補。
-  - 舊版 UGUI 文字：Unity 會自己找系統字型補缺字，不需要設定。
-  - 有些較舊的 Unity 版本不支援備援字型，載入失敗時才改用整套替換，避免缺字變成方塊。
-- 別人已經裝好的 XUnity（BepInEx 版或 ReiPatcher 版）不會重複安裝，只補預翻檔與設定。
-- 只用本地模型時改成完全離線：不連任何翻譯服務，沒預翻到的句子顯示原文。原設定備份成 `Config.ini.mtt-backup`。
-- 不支援：32 位元 IL2CPP，以及 IL2CPP 中繼資料版本比 BepInEx 支援範圍新的遊戲（目前 v106 以後，例如部分 Unity 6.6）。
+- Installs BepInEx and [XUnity.AutoTranslator](https://github.com/bbepis/XUnity.AutoTranslator). Both Mono and IL2CPP work.
+- Pulls text out of the game's data (scenes, assets, `Assembly-CSharp.dll`, IL2CPP metadata, StreamingAssets) and translates it all in advance, so lines are Chinese the moment they appear.
+- **The game's own fonts are kept**; only glyphs the game font lacks are filled in.
+  - TextMesh Pro: an `arialuni_sdf_*` bundle matching the Unity version is set as the fallback font.
+  - Unity 6: font bundles lack Traditional glyphs, so a small plugin, `mtt_font`, fills missing glyphs from Microsoft JhengHei.
+  - Legacy UGUI text: Unity already falls back to system fonts for missing glyphs; nothing to set.
+  - Some older Unity versions don't support a fallback font. Only when the fallback fails to load is the whole font replaced, so missing glyphs don't turn into boxes.
+- An XUnity someone else already installed (BepInEx or ReiPatcher) is left in place; only the pre-translation and settings are added.
+- With local-only translation, the game never contacts a translation service; lines that weren't pre-translated stay in Japanese. The original settings are backed up as `Config.ini.mtt-backup`.
+- Not supported: 32-bit IL2CPP, and IL2CPP metadata newer than BepInEx supports (currently v106 and later, e.g. some Unity 6.6 games).
 
 ## RPG Maker MV / MZ
 
-- 在遊戲裡裝 `MTT_Translate.js` 外掛，文字顯示時換成譯文。原本的 `plugins.js` 備份成 `plugins.js.mtt-backup`。
-- 會翻到的地方：
-  - 訊息、選單、資料庫、外掛參數。
-  - 直接畫在畫布上的文字。
-  - 多語系外掛（例如 IAVRA Localization）的語言檔。
-- 中文用微軟正黑體顯示。外掛參數「字型」填 `none` 可以關掉，改用遊戲原字型。
-- 遊戲資料夾裡的 MTool 翻譯檔會一併匯入，簡體自動轉成台灣用語繁體。
-- 人名前後一致：先定每個角色的譯名（優先沿用原有譯文裡最常見的叫法），再當術語表翻其他句子，叫法不同的舊譯文會重翻。
-- 指令的內部名稱不改，只在畫到畫面上時換成譯文：戰鬥外掛會拿名稱比對、找圖檔，改掉會當掉。
-- 翻譯中心沒開時不等待，直接用遊戲裡的譯文。
+- Installs the `MTT_Translate.js` plugin, which swaps text for its translation as it is drawn. The original `plugins.js` is backed up as `plugins.js.mtt-backup`.
+- What gets translated:
+  - Messages, menus, the database and plugin parameters.
+  - Text drawn straight onto a canvas.
+  - Language files of localization plugins such as IAVRA Localization.
+- Chinese is drawn in Microsoft JhengHei. Set the plugin parameter "字型" (Font) to `none` to keep the game's font.
+- MTool translation files found in the game folder are imported, and Simplified Chinese is converted to Taiwan-style Traditional.
+- Consistent names: each character's name is fixed first (preferring the most common rendering in existing translations), then used as a glossary for the other lines; older lines that disagree are retranslated.
+- Internal command names are left alone and only translated when drawn: battle plugins compare those names to find images and crash if they change.
+- When the translation center isn't running, the plugin doesn't wait for it and uses the translations stored in the game.
 
 ## WOLF RPG Editor
 
-- 適用 2.2 以後、3.x，含 Pro 3.2 前後。
-- 遊戲關掉後，用 [UberWolf](https://github.com/Sinflower/UberWolf) 解開文字封包、[WolfTL](https://github.com/Sinflower/WolfTL) 抽出文字，整款翻好後寫回，字型換成微軟正黑體。
-- 原封包改名成 `*.wolf.mtt-backup`。遊戲資料夾裡 MTool 的翻譯檔會逐行沿用。
-- WOLF 2.x 的資料是 Shift-JIS，存不下「你、她、嗎」這類字：借用遊戲沒用到的漢字編碼，再配一個字形對應好的字型 `mtt_chinese.ttf`。
-- 新版 WOLF Pro（3.5 以後）有防解包保護，改過的資料遊戲不讀，提示改用 MTool。
+- Version 2.2 and later, 3.x, and Pro before and after 3.2.
+- After the game closes, [UberWolf](https://github.com/Sinflower/UberWolf) unpacks the text archives and [WolfTL](https://github.com/Sinflower/WolfTL) extracts the text. The whole game is translated and written back, with Microsoft JhengHei as the font.
+- The original archives are renamed `*.wolf.mtt-backup`. MTool translation files in the game folder are reused line by line.
+- WOLF 2.x stores text in Shift-JIS, which has no room for characters such as 你, 她 and 嗎. The tool borrows codes of kanji the game never uses and ships a matching font, `mtt_chinese.ttf`.
+- Newer WOLF Pro (3.5 and later) is protected against unpacking and ignores modified data; the tool suggests MTool instead.
 
 ## Clickteam Fusion 2.5
 
-- 整個遊戲是一個 exe。遊戲關掉後抽出畫面上的文字，整款翻好、寫成新的 exe 換上去，字型換成微軟正黑體。
-- 原檔改名成 `*.exe.mtt-backup`。
-- 畫成圖片的字翻不到。舊版（非 Unicode）與認不出的版本不動它。
+- The whole game is one exe. After the game closes, the on-screen text is extracted, translated, and written into a new exe that replaces the old one, with Microsoft JhengHei as the font.
+- The original is renamed `*.exe.mtt-backup`.
+- Text drawn as images can't be translated. Old (non-Unicode) and unrecognized builds are left untouched.
 
 ## TyranoScript
 
-- 遊戲關掉後把譯文直接寫進劇本（`.ks`、`.js`），字型加上微軟正黑體。
-- 資料夾、`app.asar`、接在 exe 後面的封包三種都支援。
-- 備份成 `*.mtt-backup`（`app.asar` 只備份檔頭）。畫成圖片的字翻不到。
+- After the game closes, translations are written straight into the scenario (`.ks`, `.js`) and Microsoft JhengHei is added to the fonts.
+- Works with a plain folder, `app.asar`, and an archive appended to the exe.
+- Backups are `*.mtt-backup` (for `app.asar`, only the header). Text drawn as images can't be translated.
 
 ## Pixel Game Maker MV
 
-- 遊戲關掉後把譯文與字型寫進 `project.json`，原檔備份成 `project.json.mtt-backup`。
+- After the game closes, translations and fonts are written into `project.json`; the original is backed up as `project.json.mtt-backup`.
 
-## 不能自動翻的引擎
+## Engines that can't be translated automatically
 
-| 引擎 | 建議 |
+| Engine | Suggestion |
 |---|---|
-| RPG Maker XP / VX / VX Ace、更舊的 WOLF、新版 WOLF Pro（3.5 以後）、吉里吉里、Ren'Py、Godot | 用 MTool 匯出原文，交給 [MTool 翻譯器](translation.md) 翻好再載回 |
-| Unreal | LunaTranslator 的畫面辨識（OCR） |
+| RPG Maker XP / VX / VX Ace, older WOLF, newer WOLF Pro (3.5+), KiriKiri, Ren'Py, Godot | Export the text with MTool, translate it with [MTool Translator](translation.md), load it back |
+| Unreal | LunaTranslator's on-screen OCR |
 
-## 譯文存在哪裡
+## Where translations are stored
 
-譯文都存在遊戲資料夾裡，可以直接編輯；下次不用重翻，也不用開翻譯中心。
+Translations live in the game folder and can be edited by hand. They're never retranslated, and the translation center doesn't need to be running.
 
-| 引擎 | 檔案 | 改完怎麼套用 |
+| Engine | File | To apply edits |
 |---|---|---|
-| RPG Maker | `index.html` 旁的 `mtt_translation.json` | 存檔後重開遊戲 |
-| Unity | `BepInEx\Translation\zh-TW\Text\mtt_pretranslated.txt`（預翻）、`_AutoGeneratedTranslations.txt`（遊戲中即時翻） | 重開遊戲 |
-| WOLF | `_mtt_wolf\translation.json` | 按「還原原版」再「安裝翻譯」 |
-| Clickteam Fusion | exe 旁的 `mtt_translation.json` | 按「還原原版」再「安裝翻譯」 |
+| RPG Maker | `mtt_translation.json` next to `index.html` | Save, restart the game |
+| Unity | `BepInEx\Translation\zh-TW\Text\mtt_pretranslated.txt` (pre-translated), `_AutoGeneratedTranslations.txt` (translated during play) | Restart the game |
+| WOLF | `_mtt_wolf\translation.json` | "還原原版" (Restore), then "安裝翻譯" (Install) |
+| Clickteam Fusion | `mtt_translation.json` next to the exe | "還原原版" (Restore), then "安裝翻譯" (Install) |
 
-## 常見問題
+## Troubleshooting
 
-**Unity 遊戲裝好了卻完全沒翻，`BepInEx\LogOutput.log` 有 `String conversion error`**
-BepInEx 讀不了某些日文路徑。把遊戲外層資料夾改成英文名稱就好。
+**A Unity game is installed but nothing is translated, and `BepInEx\LogOutput.log` shows `String conversion error`**
+BepInEx can't read some Japanese paths. Rename the game's outer folder to English.
 
-**第一次開 IL2CPP 的 Unity 遊戲很久才出現畫面**
-BepInEx 第一次要花 1～3 分鐘產生檔案，屬正常。
+**The first launch of an IL2CPP Unity game takes a long time**
+BepInEx needs 1–3 minutes to generate its files the first time. This is normal.
 
-**WOLF 遊戲跳出 `Cannot locate basic info data ...Game.dat`**
-資料夾名稱裡有系統語系（例如繁中 cp950）沒有的字，例如假名，舊版 WOLF 就找不到檔案；原版放在同一個資料夾也一樣。把資料夾改成不含假名的名稱，或用 Locale Emulator 以日文語系開啟。
+**A WOLF game shows `Cannot locate basic info data ...Game.dat`**
+The folder name contains characters your system locale can't represent (kana on a Traditional Chinese cp950 system, for example), and older WOLF can't find its files. The original game fails in that folder too. Rename the folder without kana, or start the game with Locale Emulator in Japanese.
 
-**遊戲開了卻一直沒反應，視窗標題是一串路徑**
-多半是遊戲資料夾裡留著別的翻譯工具（例如 MTool）的注入檔（`version.dll`、`winmm.dll` 等）。把它改名停用，遊戲就能正常啟動。
+**The game starts but never responds, and the window title is a file path**
+Usually another tool's injector (MTool's `version.dll`, `winmm.dll` and so on) is left in the game folder. Rename it to disable it and the game starts normally.
 
-**有些字還是日文**
-畫成圖片的字翻不到。Unity 用離線模式時，沒抽到的句子會保留原文：開著翻譯中心玩，可以在遊戲中即時補翻。
+**Some text is still Japanese**
+Text drawn as images can't be translated. In offline mode, Unity lines that weren't extracted stay in Japanese; play with the translation center open to translate them live.

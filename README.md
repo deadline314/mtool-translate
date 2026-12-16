@@ -1,73 +1,77 @@
-<p align="center"><img src="assets/logo.svg" alt="MTool 翻譯器" width="560"></p>
+<p align="right"><b>English</b> | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.zh-CN.md">简体中文</a></p>
+
+<p align="center"><img src="assets/logo.svg" alt="MTool Translator" width="560"></p>
 
 <p align="center">
-  <a href="https://github.com/deadline314/mtool-translate/releases"><img alt="下載" src="https://img.shields.io/github/v/release/deadline314/mtool-translate?label=%E4%B8%8B%E8%BC%89"></a>
-  <a href="https://github.com/deadline314/mtool-translate/actions/workflows/ci.yml"><img alt="自動檢查" src="https://github.com/deadline314/mtool-translate/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/deadline314/mtool-translate/releases"><img alt="Download" src="https://img.shields.io/github/v/release/deadline314/mtool-translate?label=download"></a>
+  <a href="https://github.com/deadline314/mtool-translate/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/deadline314/mtool-translate/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4">
 </p>
 
-把日文遊戲直接變成中文：雙擊遊戲就自動裝好翻譯，用本機的 AI 模型整款翻好，**之後不用任何工具，直接開遊戲就是中文**。
-也能翻 MTool 匯出的原文檔，交回 MTool 載入。
+Turn Japanese games into Chinese (Traditional, Taiwan usage). Double-click a game and the translation is installed for you, the whole game is translated by an AI model running on your own PC, and **from then on the game simply opens in Chinese, with no tool running**.
+It also translates the source files that MTool exports, ready to load back into MTool.
 
-## 能做什麼
+## What it does
 
-- **6 種引擎自動翻譯**：Unity、RPG Maker MV/MZ、WOLF RPG Editor、Clickteam Fusion、TyranoScript、Pixel Game Maker MV。認出引擎、裝好翻譯、整款預先翻完。
-- **本地 AI，免費、離線、不限量**：自動下載 llama.cpp 與日翻中專用模型（Sakura-GalTransl），AMD／NVIDIA／Intel 顯卡都能跑；簡體自動轉台灣用語繁體。
-- **翻得像遊戲**：人名前後一致、術語表、前文參考；`\C[2]`、`<color>` 這類控制碼不會被翻壞。
-- **整個資料夾一次翻好**：一行指令把上百款遊戲全部裝好、翻完；中斷了再跑會接著翻。
-- **字型不破版**：保留遊戲原本的字型和大小，只補缺的中文字；WOLF 2.x 的 Shift-JIS 也有借字方案。
-- **不怕弄壞**：每個改動都有備份，一鍵「還原原版」。
-- **還有接力**：選的服務額度用完或被擋，就自動換 DeepL、Microsoft、Google 或本地模型接著翻。
+- **Automatic translation for 6 engines**: Unity, RPG Maker MV/MZ, WOLF RPG Editor, Clickteam Fusion, TyranoScript and Pixel Game Maker MV. It recognizes the engine, installs the translation and translates the whole game up front.
+- **Local AI: free, offline, unlimited**: downloads llama.cpp and a model trained for Japanese→Chinese (Sakura-GalTransl). Runs on AMD, NVIDIA and Intel GPUs; output is converted to Taiwan-style Traditional Chinese.
+- **Reads like a game**: consistent character names, a glossary and previous-line context; control codes such as `\C[2]` and `<color>` are never broken.
+- **A whole folder at once**: one command installs and translates hundreds of games; run it again after an interruption and it picks up where it stopped.
+- **Fonts that don't break the layout**: keeps the game's own font and size and only fills in missing Chinese glyphs; old Shift-JIS WOLF games get a glyph-borrowing font.
+- **Safe to try**: every change is backed up, and "Restore original" undoes it.
+- **Relay between services**: when the chosen service runs out of quota or is blocked, DeepL, Microsoft, Google or the local model takes over.
 
-| 引擎 | 怎麼翻 | 字型 |
+| Engine | How | Font |
 |---|---|---|
-| Unity（Mono／IL2CPP） | BepInEx + XUnity.AutoTranslator，資料檔文字整批預翻 | 保留原字型，缺字才補 |
-| RPG Maker MV／MZ | 遊戲內外掛，顯示時換成譯文 | 中文用微軟正黑體 |
-| WOLF RPG Editor 2.2 以後 | 解包、翻好、寫回 | 微軟正黑體 |
-| Clickteam Fusion 2.5 | 重寫遊戲 exe | 微軟正黑體 |
-| TyranoScript | 寫回劇本 | 加上微軟正黑體 |
-| Pixel Game Maker MV | 寫回 `project.json` | 微軟正黑體 |
-| RPG Maker XP／VX／Ace、吉里吉里、Ren'Py、Godot | 用 MTool 匯出原文，交給本程式翻 | — |
+| Unity (Mono / IL2CPP) | BepInEx + XUnity.AutoTranslator, text from the data files pre-translated | Game font kept, missing glyphs filled |
+| RPG Maker MV / MZ | In-game plugin swaps text as it is drawn | Microsoft JhengHei for Chinese |
+| WOLF RPG Editor 2.2+ | Unpack, translate, write back | Microsoft JhengHei |
+| Clickteam Fusion 2.5 | Rewrites the game exe | Microsoft JhengHei |
+| TyranoScript | Writes into the scenario scripts | Adds Microsoft JhengHei |
+| Pixel Game Maker MV | Writes into `project.json` | Microsoft JhengHei |
+| RPG Maker XP / VX / Ace, KiriKiri, Ren'Py, Godot | Export with MTool, translate here, load back into MTool | — |
 
-各引擎的細節、備份位置與特例：[docs/engines.md](docs/engines.md)
+Per-engine details, backups and special cases: [docs/engines.md](docs/engines.md)
 
-## 快速開始
+## Quick start
 
-1. 到 [Releases](https://github.com/deadline314/mtool-translate/releases) 下載 `MToolTranslator-v<版本>-windows.zip`，解壓。
-2. 打開 `MTool翻譯器\MTool翻譯器.exe`，按「遊戲翻譯中心」。
-3. 第一次在「選擇翻譯服務」選 **本地模型 Sakura-GalTransl 7B**，會自動下載（約 4.3 GB）。
-4. 雙擊任何遊戲的 exe。翻譯中心認出引擎後自動裝好翻譯、整款翻完，**重開遊戲就是中文**。
+1. Download `MToolTranslator-v<version>-windows.zip` from [Releases](https://github.com/deadline314/mtool-translate/releases) and unzip it.
+2. Open `MTool翻譯器\MTool翻譯器.exe` and click "遊戲翻譯中心" (Game Translation Center).
+3. The first time, choose the local model **Sakura-GalTransl 7B** under "選擇翻譯服務" (Choose service). It downloads automatically (about 4.3 GB).
+4. Double-click any game's exe. The center recognizes the engine, installs the translation and translates the whole game. **Restart the game and it is in Chinese.**
 
-設定與記錄存在 exe 旁邊，整個資料夾帶著走就好；更新版本時把新的 zip 解壓覆蓋舊資料夾，設定會保留。
+Settings and logs live next to the exe, so the folder is portable. To update, unzip the new release over the old folder; your settings are kept.
 
-## 常用指令
+## Commands
 
-| 想做的事 | 指令 |
+| To do this | Run |
 |---|---|
-| 開翻譯中心 | `MTool翻譯器.exe --serve`（或自己打包的 `翻譯中心.exe`，見 [development.md](docs/development.md)） |
-| 翻 MTool 匯出的原文檔 | 把 `ManualTransFile.json` 拖到 `MTool翻譯器.exe` 上 |
-| 一次翻好整個資料夾的遊戲 | `python batch_translate.py D:\Games` |
-| 只裝外掛、匯入現成的 MTool 譯文（很快） | `python batch_translate.py --quick D:\Games` |
-| 指定翻譯服務設定檔 | `python batch_translate.py --settings my.json D:\Games` |
-| 不給資料夾時用 `.env` 的 `GAME_DIRS` | `python batch_translate.py` |
-| 出問題時產生檢查報告 | `MTool翻譯器.exe --self-check` → `self-check.txt` |
+| Open the translation center | `MTool翻譯器.exe --serve` (or a self-built `翻譯中心.exe`, see [development.md](docs/development.md)) |
+| Translate an MTool export | Drag `ManualTransFile.json` onto `MTool翻譯器.exe` |
+| Translate every game in a folder | `python batch_translate.py D:\Games` |
+| Only install and import existing MTool translations (fast) | `python batch_translate.py --quick D:\Games` |
+| Use a specific service settings file | `python batch_translate.py --settings my.json D:\Games` |
+| Use `GAME_DIRS` from `.env` when no folder is given | `python batch_translate.py` |
+| Write a diagnostics report | `MTool翻譯器.exe --self-check` → `self-check.txt` |
 
-`batch_translate.py` 會先把每款遊戲裝好、匯入既有譯文（裝完就能玩），再把剩下的翻完；執行中的遊戲會跳過。`.env` 的寫法見 [.env.example](.env.example)。
+`batch_translate.py` first installs every game and imports any existing translation (playable right away), then translates the rest. Games that are running are skipped. See [.env.example](.env.example) for the `.env` format.
 
-## 翻譯速度
+## Speed
 
-![翻一整款 WOLF 遊戲要多久](assets/speed.svg)
+![Time to translate a whole WOLF game](assets/speed.svg)
 
-本地模型、雲端服務、接力順序與名詞一致性的做法：[docs/translation.md](docs/translation.md)
+Local models, cloud services, the relay order and how names stay consistent: [docs/translation.md](docs/translation.md)
 
-## 文件
+## Documentation
 
-| 文件 | 內容 |
+| Document | Covers |
 |---|---|
-| [docs/engines.md](docs/engines.md) | 各引擎的做法、譯文存放位置、常見問題（路徑、字型、IL2CPP、WOLF 語系） |
-| [docs/translation.md](docs/translation.md) | MTool 翻譯檔流程、翻譯服務、本地模型、術語表、控制碼保護、錯誤處理 |
-| [docs/development.md](docs/development.md) | 從原始碼執行、打包（`make build`）、發行（`make release`）、程式結構 |
+| [docs/engines.md](docs/engines.md) | How each engine is handled, where translations are stored, troubleshooting (paths, fonts, IL2CPP, WOLF locale) |
+| [docs/translation.md](docs/translation.md) | MTool file workflow, translation services, local models, glossary, control-code protection, error handling |
+| [docs/development.md](docs/development.md) | Running from source, building (`make build`), releasing (`make release`), code layout |
 
-## 授權
+The app's interface is in Traditional Chinese; button names in this document are given in Chinese with an English gloss.
 
-程式碼採 [Unlicense](LICENSE)（公眾領域）。自動下載的 Sakura 模型為 CC BY-NC-SA（不可商用）；BepInEx、XUnity.AutoTranslator、UberWolf、WolfTL 依各自授權。
+## License
+
+The code is released under the [Unlicense](LICENSE) (public domain). The downloaded Sakura models are CC BY-NC-SA (non-commercial); BepInEx, XUnity.AutoTranslator, UberWolf and WolfTL keep their own licenses.
