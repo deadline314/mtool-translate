@@ -21,10 +21,22 @@ from games.base import listdir
 from runtime import app_dir
 from settings import load_settings
 from translator import TranslatorError
-from xunity_setup import load_env
 
 log = logging.getLogger("batch")
+HERE = os.path.dirname(os.path.abspath(__file__))
 MAX_DEPTH = 3            # 解壓後常多包一兩層
+
+
+def load_env(path=os.path.join(HERE, ".env")):
+    """極簡 .env：KEY=VALUE 一行一個，# 開頭是註解。"""
+    env = {}
+    if os.path.exists(path):
+        with open(path, encoding="utf-8-sig") as f:
+            for line in f:
+                k, sep, v = line.strip().partition("=")
+                if sep and not k.startswith("#"):
+                    env[k.strip()] = v.strip().strip('"')
+    return env
 
 
 def game_in(folder):

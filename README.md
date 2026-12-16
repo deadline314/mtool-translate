@@ -1,179 +1,73 @@
-# MTool 翻譯器
+<p align="center"><img src="assets/logo.svg" alt="MTool 翻譯器" width="560"></p>
 
-把 MTool 匯出的原文檔翻譯成可以直接載回 MTool 的翻譯檔。支援雲端 API、免費服務、本地 AI、本地 LLM，並用術語表與前文參考維持名詞一致。
+<p align="center">
+  <a href="https://github.com/deadline314/mtool-translate/releases"><img alt="下載" src="https://img.shields.io/github/v/release/deadline314/mtool-translate?label=%E4%B8%8B%E8%BC%89"></a>
+  <a href="https://github.com/deadline314/mtool-translate/actions/workflows/ci.yml"><img alt="自動檢查" src="https://github.com/deadline314/mtool-translate/actions/workflows/ci.yml/badge.svg"></a>
+  <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4">
+</p>
 
-## 安裝與啟動
+把日文遊戲直接變成中文：雙擊遊戲就自動裝好翻譯，用本機的 AI 模型整款翻好，**之後不用任何工具，直接開遊戲就是中文**。
+也能翻 MTool 匯出的原文檔，交回 MTool 載入。
 
-### 直接用打包好的程式（不需要 Python）
+## 能做什麼
 
-到 GitHub 的 [Releases](https://github.com/deadline314/mtool-translate/releases) 下載最新的 `MToolTranslator-v<版本>-windows.zip`，解壓後打開 `MTool翻譯器\MTool翻譯器.exe`。可以對它按右鍵 →「傳送到」→「桌面（建立捷徑）」，之後從桌面一鍵開啟。
+- **6 種引擎自動翻譯**：Unity、RPG Maker MV/MZ、WOLF RPG Editor、Clickteam Fusion、TyranoScript、Pixel Game Maker MV。認出引擎、裝好翻譯、整款預先翻完。
+- **本地 AI，免費、離線、不限量**：自動下載 llama.cpp 與日翻中專用模型（Sakura-GalTransl），AMD／NVIDIA／Intel 顯卡都能跑；簡體自動轉台灣用語繁體。
+- **翻得像遊戲**：人名前後一致、術語表、前文參考；`\C[2]`、`<color>` 這類控制碼不會被翻壞。
+- **整個資料夾一次翻好**：一行指令把上百款遊戲全部裝好、翻完；中斷了再跑會接著翻。
+- **字型不破版**：保留遊戲原本的字型和大小，只補缺的中文字；WOLF 2.x 的 Shift-JIS 也有借字方案。
+- **不怕弄壞**：每個改動都有備份，一鍵「還原原版」。
+- **還有接力**：選的服務額度用完或被擋，就自動換 DeepL、Microsoft、Google 或本地模型接著翻。
+
+| 引擎 | 怎麼翻 | 字型 |
+|---|---|---|
+| Unity（Mono／IL2CPP） | BepInEx + XUnity.AutoTranslator，資料檔文字整批預翻 | 保留原字型，缺字才補 |
+| RPG Maker MV／MZ | 遊戲內外掛，顯示時換成譯文 | 中文用微軟正黑體 |
+| WOLF RPG Editor 2.2 以後 | 解包、翻好、寫回 | 微軟正黑體 |
+| Clickteam Fusion 2.5 | 重寫遊戲 exe | 微軟正黑體 |
+| TyranoScript | 寫回劇本 | 加上微軟正黑體 |
+| Pixel Game Maker MV | 寫回 `project.json` | 微軟正黑體 |
+| RPG Maker XP／VX／Ace、吉里吉里、Ren'Py、Godot | 用 MTool 匯出原文，交給本程式翻 | — |
+
+各引擎的細節、備份位置與特例：[docs/engines.md](docs/engines.md)
+
+## 快速開始
+
+1. 到 [Releases](https://github.com/deadline314/mtool-translate/releases) 下載 `MToolTranslator-v<版本>-windows.zip`，解壓。
+2. 打開 `MTool翻譯器\MTool翻譯器.exe`，按「遊戲翻譯中心」。
+3. 第一次在「選擇翻譯服務」選 **本地模型 Sakura-GalTransl 7B**，會自動下載（約 4.3 GB）。
+4. 雙擊任何遊戲的 exe。翻譯中心認出引擎後自動裝好翻譯、整款翻完，**重開遊戲就是中文**。
 
 設定與記錄存在 exe 旁邊，整個資料夾帶著走就好；更新版本時把新的 zip 解壓覆蓋舊資料夾，設定會保留。
 
-### 自己打包
+## 常用指令
 
-```bash
-make build
-```
-
-沒有 make 的話用 `python build.py`，效果一樣。完成後程式在 `dist\MTool翻譯器\MTool翻譯器.exe`，發行用的 zip 在 `dist\MToolTranslator-v<版本>-windows.zip`。
-
-打包腳本會依序：安裝打包工具 → 跑全部自動化檢查 → 打包 → 用打包好的程式跑自我檢查（包含真的把主視窗建起來），任何一步失敗就停止。所有打包設定都在 `build.py` 裡，不需要另外維護設定檔。
-
-| 打包方式 | 指令 | 啟動時間（實測） | 適合 |
-|---|---|---|---|
-| 資料夾版（預設） | `make build` | 約 0.6 秒 | 日常使用 |
-| 單一 exe | `make onefile` | 約 1.7 秒 | 只想傳一個檔案 |
-| 翻譯中心 | `make center` | 約 0.6 秒 | 開啟就是遊戲翻譯中心（`dist\翻譯中心\翻譯中心.exe`），翻譯器是裡面的子視窗 |
-
-單一 exe 每次開啟都要先把內容解壓到暫存資料夾，所以比較慢，也比較容易被防毒軟體誤判。
-
-### 發行新版本
-
-```bash
-make release
-```
-
-不指定版本時，會發行下一個修訂版：目前的 1.0.0 已經發行過，就自動改成 1.0.1 再發行。要跳到其他版本就指定，例如 `make release VERSION=1.2.0`（不能比目前的版本舊）。
-
-會依序：檢查 git 狀態（要在 main、沒有未 commit 的修改、沒有落後遠端、版本沒發行過）→ 把版本號改好並 commit → 跑全部檢查並打包 → 推 commit、打 tag（例如 `v1.0.1`）並推上去 → 把 zip 上傳到 GitHub Release。
-
-- 打包失敗時，改好的版本號只會留在本機、不會推上去；修正後再執行一次 `make release`，會接著發行同一個版本，不會跳號。
-- 推 tag 後 GitHub Actions 也會自動打包並上傳；本機與 GitHub Actions 走同一套步驟，誰先完成都沒關係，Release 已存在時會覆蓋同名附件。所以 GitHub Actions 不能用時，本機照樣能完整發行；本機沒裝 gh 時，則交給 GitHub Actions 上傳。
-- 想先演練：`make release-dry`（也可以加 `VERSION=1.2.0`），只做檢查與打包，不 commit、不打 tag、不上傳。
-- 只想補傳附件：`make publish TAG=v1.2.0`。
-- 上傳 Release 需要 [GitHub CLI](https://cli.github.com/) 並登入（`gh auth login`）。
-- 每次推到 main 或開 PR，GitHub Actions 會在 Windows 上跑全部自動化檢查；在 Actions 頁面手動執行「Release」則只打包並把 zip 存成 Artifact，不會發行。
-
-### 從原始碼執行
-
-需要 Python 3.10 以上（Windows 版 Python 已內建 tkinter）。
-
-```bash
-pip install -r requirements.txt   # 只有用 Claude 才需要
-python app.py
-```
-
-第一次開啟會顯示使用說明；之後可以按右下角的「使用說明」再看。把滑鼠停在任何欄位或按鈕上都有說明，視窗左下角會提示下一步該做什麼。
-
-## 使用流程
-
-1. 用 MTool 開啟遊戲 → 翻譯頁 →「導出原文」，得到 `ManualTransFile.json`。
-2. 把這個檔案拖進翻譯器視窗（或按「瀏覽…」選擇，或直接拖到 exe 圖示上開啟），譯文預設輸出到同資料夾的 `ManualTransFile_translated.json`。
-3. 選翻譯引擎，按「測試連線」確認可用。
-4. （建議）按「自動擷取術語」，檢查、修改術語表裡的譯名。
-5. 按「開始翻譯」。
-6. 回到 MTool 翻譯頁 →「加載翻譯文件」，選擇輸出的檔案。
-
-翻譯中途停止、程式關閉或網路中斷都沒關係：每隔幾秒會自動存檔，再按一次「開始翻譯」會從中斷處接著翻，已翻好的不會重送。輸出檔被其他程式鎖住時，結果會另存成 `*.recovered.json`，不會遺失。
-
-## 遊戲翻譯中心：開遊戲就自動翻譯
-
-常駐的小視窗：直接開 `翻譯中心.exe`（`make center` 打包），或在 MTool翻譯器 按「遊戲翻譯中心」、執行 `MTool翻譯器.exe --serve`。開著它，直接雙擊遊戲的 exe：
-
-1. 自動認出遊戲引擎。
-2. 支援的引擎第一次自動裝好翻譯（可在視窗取消「自動安裝翻譯」改成手動），**重開遊戲後就是中文**，之後每次開都會翻。
-3. 不能自動翻的引擎跳出通知，選它可以看原因與替代做法。
-4. 視窗即時顯示翻譯服務、翻了幾句、每句的原文與譯文。
-
-| 引擎 | 做法 |
+| 想做的事 | 指令 |
 |---|---|
-| Unity（Mono / IL2CPP） | 裝 BepInEx + [XUnity.AutoTranslator](https://github.com/bbepis/XUnity.AutoTranslator)，並依 Unity 版本放中文字型（Unity 6 改裝字型外掛，缺字用微軟正黑體補）。接著從遊戲資料檔抽出文字整批翻好，句子一出現就是中文；抽不到的由 XUnity 在遊戲中即時翻。已經用任何方式裝過 XUnity 的遊戲不重複安裝，只補預翻與設定 |
-| RPG Maker MV / MZ | 在遊戲裡裝 `MTT_Translate.js` 外掛，文字顯示時換成譯文，字型統一成微軟正黑體（外掛參數「字型」填 `none` 可關）。遊戲關掉後會把整款文字先翻好；遊戲資料夾裡的 MTool 翻譯檔會一併匯入（簡體自動轉成台灣用語繁體）。原本的 `plugins.js` 備份成 `plugins.js.mtt-backup` |
-| WOLF RPG Editor 2.2 以後、3.x（含 Pro 3.2 前後） | 遊戲關掉後，用 [UberWolf](https://github.com/Sinflower/UberWolf) 解開文字封包、[WolfTL](https://github.com/Sinflower/WolfTL) 抽出文字，整個遊戲翻好後寫回、字型換成微軟正黑體。遊戲資料夾裡 MTool 的翻譯檔會逐行沿用。原封包改名成 `*.wolf.mtt-backup`，按「還原原版」可復原 |
-| Clickteam Fusion 2.5（Multimedia Fusion） | 整個遊戲是一個 exe。遊戲關掉後抽出畫面上的文字，整款翻好、寫成新的 exe 換上去，字型換成微軟正黑體。原檔改名成 `*.exe.mtt-backup`，按「還原原版」可復原。畫成圖片的字翻不到；舊版（非 Unicode）與認不出的版本不動它 |
-| TyranoScript | 遊戲關掉後把譯文直接寫進劇本（`.ks`、`.js`），字型加上微軟正黑體。資料夾、`app.asar`、接在 exe 後面的封包三種都支援；備份成 `*.mtt-backup`（`app.asar` 只備份檔頭），按「還原原版」可復原。畫成圖片的字翻不到 |
-| Pixel Game Maker MV | 遊戲關掉後把譯文與字型寫進 `project.json`，原檔備份成 `project.json.mtt-backup` |
-| RPG Maker XP/VX/VX Ace、更舊的 WOLF 與新版 WOLF Pro（3.5 以後）、吉里吉里、Ren'Py、Godot | 不能自動翻：提示改用 MTool |
-| Unreal | 不能自動翻：提示改用 LunaTranslator 畫面辨識 |
+| 開翻譯中心 | `MTool翻譯器.exe --serve`（或自己打包的 `翻譯中心.exe`，見 [development.md](docs/development.md)） |
+| 翻 MTool 匯出的原文檔 | 把 `ManualTransFile.json` 拖到 `MTool翻譯器.exe` 上 |
+| 一次翻好整個資料夾的遊戲 | `python batch_translate.py D:\Games` |
+| 只裝外掛、匯入現成的 MTool 譯文（很快） | `python batch_translate.py --quick D:\Games` |
+| 指定翻譯服務設定檔 | `python batch_translate.py --settings my.json D:\Games` |
+| 不給資料夾時用 `.env` 的 `GAME_DIRS` | `python batch_translate.py` |
+| 出問題時產生檢查報告 | `MTool翻譯器.exe --self-check` → `self-check.txt` |
 
-- 翻譯用翻譯器介面存下的服務與設定。換服務：在翻譯中心按「開啟翻譯器」，選好、按「測試連線」，關掉翻譯器就自動套用。設定的服務不能用時自動改用 Google 翻譯。
-- 譯文存在遊戲裡，下次不用重翻：RPG Maker 在 `index.html` 旁的 `mtt_translation.json`（可直接編輯）；WOLF 在遊戲資料夾的 `_mtt_wolf\translation.json`（改完按「還原原版」再「安裝翻譯」就會套用）；Clickteam Fusion 在 exe 旁的 `mtt_translation.json`（改完一樣先還原再安裝）；Unity 在 `BepInEx\Translation\zh-TW\Text\`：`mtt_pretranslated.txt` 是預翻的，`_AutoGeneratedTranslations.txt` 是遊戲中即時翻的。
-- 人名前後一致（RPG Maker）：先定每個角色的譯名（優先沿用原有譯文裡最常見的叫法），再當術語表翻其他句子，叫法不同的舊譯文會重翻。
-- 整批翻譯會接力：選的服務 → 有填金鑰的 DeepL／Microsoft → Google → 本地模型。額度用完、被擋或有沒翻成的行，就換下一個接著翻，已翻好的不重翻。在「選擇翻譯服務」最下面可以關掉接力、選本地模型。
-- 本地模型第一次用到時自動下載 llama.cpp（Vulkan 版，AMD／NVIDIA／Intel 顯卡都能用）與模型（預設放程式旁的 `downloads\`，C 槽不夠可在「選擇翻譯服務」換存放位置），背景啟動，翻完關掉。速度（RX 9070 XT 實測，翻一款 WOLF 遊戲的台詞）：
+`batch_translate.py` 會先把每款遊戲裝好、匯入既有譯文（裝完就能玩），再把剩下的翻完；執行中的遊戲會跳過。`.env` 的寫法見 [.env.example](.env.example)。
 
-  | 模型 | 下載 | 行／分鐘 | 說明 |
-  |---|---|---|---|
-  | Sakura-GalTransl 7B（推薦） | 4.3 GB | 約 1,400 | 遊戲用語最自然、保留「」；輸出簡體，用 OpenCC 轉台灣用語繁體 |
-  | Sakura-GalTransl 14B | 8.2 GB | 約 7B 的一半（估計） | 品質最好，要 12GB 以上顯示記憶體 |
-  | 騰訊混元 Hy-MT2 1.8B | 1.5 GB | 約 1,100 | 最快最小，品質接近 Google，偶爾拿掉「」 |
-  | 騰訊混元 Hy-MT2 7B | 4.6 GB | 未實測 | WMT25 日翻中與 GPT-4.1 同級 |
+## 翻譯速度
 
-  按「實測速度」可以量你的電腦。Sakura 授權為 CC BY-NC-SA（不可商用）。
-- Google 免費翻譯一次送 100 行：一整款 WOLF 遊戲（9,808 行）約 30 秒翻完（原本一行一個請求要 50 分鐘）。連續翻很多會被暫時限流（HTTP 429），這時會接給下一個服務。
-- 翻好的遊戲不用開翻譯中心：譯文都在遊戲資料夾裡。沒預翻到的少數句子，Unity 改用 Google 翻譯（全程用本地模型時不連網、顯示原文），RPG Maker 顯示原文。
-- 「遊戲資料夾」：加入放遊戲的資料夾後，裡面認不出引擎的遊戲也會提醒你。
-- WOLF 2.x 的資料是 Shift-JIS，存不下「你、她、嗎」這類字：借用遊戲沒用到的漢字編碼，再配一個字形對應好的字型 `mtt_chinese.ttf`。新版 WOLF Pro 有防解包保護，改過的資料遊戲不讀，提示改用 MTool。
-- 第一次開 IL2CPP 的 Unity 遊戲，BepInEx 要花 1～3 分鐘產生檔案，屬正常。
-- 翻譯伺服器只接受本機連線（`127.0.0.1:6000`），協定見 `game_server.py`。
-- 一次翻好一整個資料夾的遊戲：`python batch_translate.py <資料夾>`，或在 `.env` 設 `GAME_DIRS`（參考 `.env.example`）後直接執行。中斷了再跑一次會接著翻；`--quick` 只裝外掛、匯入 MTool 譯文。
-- Unity 遊戲裝好了卻完全沒翻，而且 `BepInEx\LogOutput.log` 有 `String conversion error`：BepInEx 讀不了某些日文路徑，把遊戲外層資料夾改成英文名稱就好。
+![翻一整款 WOLF 遊戲要多久](assets/speed.svg)
 
-## 翻譯引擎
+本地模型、雲端服務、接力順序與名詞一致性的做法：[docs/translation.md](docs/translation.md)
 
-| 類別 | 服務 | 說明 |
-|---|---|---|
-| 翻譯 API | DeepL（免費每月 50 萬字）、Microsoft 翻譯（Azure F0，免費每月 200 萬字） | 專門的翻譯服務，要註冊拿金鑰；沒有上下文，術語用替換方式強制套用 |
-| 雲端 API | Claude、OpenAI、Gemini、DeepSeek、任何 OpenAI 相容服務 | 品質最好，支援上下文與術語表 |
-| 免費服務 | MyMemory、Google 翻譯（非官方） | 不需金鑰；沒有上下文，術語用替換方式強制套用 |
-| 本地 AI | Sakura（llama.cpp server） | 日翻中專用模型，使用 Sakura 自己的提示格式，輸出簡體中文 |
-| 本地 LLM | Ollama、LM Studio | 完全離線，支援上下文與術語表 |
+## 文件
 
-- 預設模型名稱可能過時，可按「取得模型清單」從服務端抓。
-- MyMemory 匿名每天約 5,000 字，填 Email 可提高到約 50,000 字。
-- Ollama 走原生 API 並固定上下文長度 8192，避免預設長度默默截掉提示詞。
-- 本地模型建議「同時請求數」設 1、「每批條數」10 左右（翻譯中心自動下載的本地模型會自己開 16 條，不用設）。
-- DeepL、Microsoft、Google 一個請求送多句（DeepL 最多 50 句、其他 100 句），比一句一句送快幾十倍。
-
-## 名詞一致性
-
-- **術語表**：每批只把該批（含前文）出現的術語送進提示詞，要求使用指定譯名；翻完會檢查，沒用到指定譯名的條目會自動重翻一次。
-- **自動擷取術語**：先讓 LLM 掃過全文，列出角色名、地名、物品、技能等專有名詞並給譯名；模型編造、原文沒出現的詞會被濾掉。
-- **前文參考**：每批附上前面幾句的原文與已完成的譯文。批次是邊做邊送，後面的批次看得到前面剛翻好的譯文。
-- **遊戲背景**：可以寫角色設定、語氣，會放進系統提示詞。
-
-術語表存在原文檔旁邊的 `*.glossary.json`，格式與 MTool 翻譯檔相同（`{"原文": "譯名"}`）。把別的 `*.glossary.json` 拖進視窗會合併進目前的術語表。
-
-## 控制碼保護
-
-送出翻譯前，控制碼會換成 `[[0]]` 這類佔位符，翻完再還原：RPG Maker 的 `\C[2]`、`\V[1]`、`\N[1]`、`\{`，Unity／YEP 的 `<color=red>`、`<WordWrap>`，Ren'Py 的 `{w=0.5}`、`[name]`，Tyrano／KiriKiri 的 `[r]`，以及 `%1`、`%02d`、`{0}` 等格式字串。Wolf RPG 的注音 `\r[漢字,かんじ]` 只保留本文。`<勇者の剣>` 這種角括號裡是日文的會當成文字翻譯。
-
-佔位符少了或多了的條目會重試一次，仍失敗就保留原文，避免壞掉的控制碼讓遊戲出錯。
-
-## 錯誤處理
-
-| 狀況 | 處理方式 |
+| 文件 | 內容 |
 |---|---|
-| 網路斷線、伺服器忙（5xx）、限流（429） | 等待後重試（遵守 Retry-After），等待中按停止會立刻結束 |
-| 請求太長、被安全機制拒絕、輸出被截斷 | 把批次對半拆開重送，只有真正有問題的那句保留原文 |
-| 金鑰錯誤、模型不存在、額度用完 | 立即中止並說明原因，已完成的部分都有存檔 |
-| 連續多批全部失敗、或連續多次請求被拒絕 | 判定設定有問題，自動中止，避免白白浪費額度 |
-| 既有輸出檔損壞 | 拒絕覆蓋，請使用者先改名或移走 |
+| [docs/engines.md](docs/engines.md) | 各引擎的做法、譯文存放位置、常見問題（路徑、字型、IL2CPP、WOLF 語系） |
+| [docs/translation.md](docs/translation.md) | MTool 翻譯檔流程、翻譯服務、本地模型、術語表、控制碼保護、錯誤處理 |
+| [docs/development.md](docs/development.md) | 從原始碼執行、打包（`make build`）、發行（`make release`）、程式結構 |
 
-詳細記錄寫在程式旁邊的 `logs/mtool-translate.log`（自動輪替，最多約 4 MB）。程式放在不能寫入的資料夾（例如 Program Files）時，設定與記錄改存到 `%APPDATA%\MToolTranslator`。
+## 授權
 
-遇到問題時可以執行 `MTool翻譯器.exe --self-check`（或 `python app.py --self-check`），會在旁邊產生 `self-check.txt`，列出每個元件是否正常。
-
-## 開發
-
-```bash
-make test
-```
-
-（或 `python -m unittest discover -s tests -t .`）
-
-- `translator/`：翻譯核心，不依賴介面
-  - `engines.py`：引擎與服務清單。新增引擎：寫一個子類別、在 `_FACTORIES` 註冊、在 `PROVIDERS` 加一筆，介面會自動出現
-  - `pipeline.py`：批次、執行緒池、重試、斷路器、存檔、續翻、術語擷取
-  - `formats.py`：翻譯檔格式。新增格式（例如 Unity XUnity）：繼承 `TranslationFormat`
-  - `text.py`：控制碼遮罩、回應解析、術語表整理
-  - `errors.py`：錯誤分類
-- `games/`：遊戲翻譯中心的引擎轉接器。新增引擎：繼承 `games/base.py` 的 `Adapter`（detect / is_installed / install），加進 `games/__init__.py` 的 `ADAPTERS`
-  - `unity.py`、`rpgmaker.py`（含遊戲內外掛 `mtt_translate.js`）、`wolf.py`、`clickteam.py`；`unity_text.py`、`rpgmaker_text.py` 抽出遊戲文字；`names.py` 統一人名；`others.py`（只偵測的引擎）、`procwatch.py`（監看遊戲啟動）
-- `hub.py`：遊戲翻譯中心視窗；`game_server.py`：遊戲即時翻譯伺服器（快取、逾時、統計）與整批翻譯接力；`batch_translate.py`：一次翻好整個資料夾的遊戲
-- `app.py`：Tkinter 介面；`ui_widgets.py`：Hover 說明、使用說明、檔案拖放；`settings.py`：設定讀寫與舊版轉換；`runtime.py`：設定存放位置、打包資源、自我檢查
-- `build.py`：打包與發行；`Makefile`：常用指令捷徑；`.github/workflows/`：自動檢查與自動發行；`tools/make_icon.py`：重新產生圖示（只有改圖示時需要）
-- 版本號只寫在 `translator/__init__.py` 的 `__version__`，視窗標題、自我檢查、發行檔名都從這裡讀
-- `tests/`：自我檢查。引擎測試用本機假伺服器模擬各家 API，介面測試會開真的視窗操作一遍
-- `settings.json`：介面設定與 API 金鑰（明碼存放在本機，已加入 `.gitignore`）
+程式碼採 [Unlicense](LICENSE)（公眾領域）。自動下載的 Sakura 模型為 CC BY-NC-SA（不可商用）；BepInEx、XUnity.AutoTranslator、UberWolf、WolfTL 依各自授權。

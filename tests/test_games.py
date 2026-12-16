@@ -9,8 +9,8 @@ import textwrap
 import unittest
 from unittest import mock
 
+import batch_translate
 import games
-import xunity_setup
 from translator import formats
 from games import names, procwatch, rpgmaker, rpgmaker_text, unity, unity_text
 from games.base import InstallError
@@ -245,11 +245,11 @@ class UnityInstallTest(TempDirTest):
     def test_cli_finds_nested_folders_and_reads_env(self):
         fake_unity(os.path.join(self.d, "a", "inner"))
         os.makedirs(os.path.join(self.d, "not_unity"))
-        self.assertEqual(list(xunity_setup.games([self.d])), [os.path.join(self.d, "a", "inner")])
+        self.assertEqual([g.root for g in batch_translate.find_all([self.d])], [os.path.join(self.d, "a", "inner")])
         env = os.path.join(self.d, ".env")
         with open(env, "w", encoding="utf-8") as f:
             f.write("# 註解\nGAME_DIRS=\"C:\\a;D:\\b\"\n")
-        self.assertEqual(xunity_setup.load_env(env), {"GAME_DIRS": "C:\\a;D:\\b"})
+        self.assertEqual(batch_translate.load_env(env), {"GAME_DIRS": "C:\\a;D:\\b"})
 
 
 class RPGMakerInstallTest(TempDirTest):
