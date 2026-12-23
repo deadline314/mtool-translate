@@ -13,10 +13,11 @@ from .rgss import RgssAdapter
 from .rpgmaker import RPGMakerAdapter
 from .tyrano import TyranoAdapter
 from .unity import UnityAdapter
+from .unreal import UnrealAdapter
 from .wolf import WolfAdapter
 
 ADAPTERS = [UnityAdapter(), RPGMakerAdapter(), WolfAdapter(), ClickteamAdapter(), TyranoAdapter(), PgmmvAdapter(),
-            RgssAdapter(), GodotAdapter(), *OTHER_ADAPTERS]
+            RgssAdapter(), GodotAdapter(), UnrealAdapter(), *OTHER_ADAPTERS]
 UNKNOWN = Adapter()
 UNKNOWN.id, UNKNOWN.name, UNKNOWN.supported = "unknown", "認不出的引擎", False
 UNKNOWN.hint = "認不出這款遊戲的引擎。可以試試 MTool，或用 LunaTranslator 的畫面辨識（OCR）"

@@ -63,6 +63,6 @@ OTHER_ADAPTERS = [
             "Godot 沒辦法自動掛載翻譯。MTool 新版支援 Godot 4：" + MTOOL_HINT,
             lambda f: _has_ext(f, ".pck") or _godot_embedded(f)),
     _Simple("unreal", "Unreal Engine",
-            "Unreal 的文字包在加密或壓縮的資料包裡，沒辦法自動翻譯。" + OCR_HINT,
+            "這款 Unreal 遊戲用舊式資料包（只有 .pak），還不能自動翻譯。" + OCR_HINT,
             lambda f: exists(f, "Engine", "Binaries") or exists(f, "Engine", "Content")),
 ]

@@ -13,7 +13,7 @@ It also translates the source files that MTool exports, ready to load back into 
 
 ## What it does
 
-- **Automatic translation for 6 engines**: Unity, RPG Maker MV/MZ, WOLF RPG Editor, Clickteam Fusion, TyranoScript and Pixel Game Maker MV. It recognizes the engine, installs the translation and translates the whole game up front.
+- **Automatic translation for 9 engines**: Unity, Unreal Engine, RPG Maker MV/MZ, RPG Maker VX Ace, WOLF RPG Editor, Clickteam Fusion, TyranoScript, Pixel Game Maker MV and Godot 4. It recognizes the engine, installs the translation and translates the whole game up front.
 - **Local AI: free, offline, unlimited**: downloads llama.cpp and a model trained for Japanese→Chinese (Sakura-GalTransl). Runs on AMD, NVIDIA and Intel GPUs; output is converted to Taiwan-style Traditional Chinese.
 - **Reads like a game**: consistent character names, a glossary and previous-line context; control codes such as `\C[2]` and `<color>` are never broken.
 - **A whole folder at once**: one command installs and translates hundreds of games; run it again after an interruption and it picks up where it stopped.
@@ -31,6 +31,7 @@ It also translates the source files that MTool exports, ready to load back into 
 | Pixel Game Maker MV | Writes into `project.json` | Microsoft JhengHei |
 | RPG Maker VX Ace | Translation script inserted into the encrypted archive | Game font kept, missing glyphs in Microsoft JhengHei |
 | Godot 4 | `override.cfg` autoload swaps text through Godot's translations | Game font kept, system fallback |
+| Unreal Engine (IoStore, `.utoc` + `.ucas`) | Adds Unreal's own language files; game archives untouched | Game font kept, engine fallback |
 | RPG Maker XP / VX, KiriKiri, Ren'Py, Godot 3 | Export with MTool, translate here, load back into MTool | — |
 
 Per-engine details, backups and special cases: [docs/engines.md](docs/engines.md)

@@ -83,12 +83,19 @@
 - 原文取自遊戲的翻譯檔、場景、資源和編譯過的腳本。遊戲當場組的句子（數字、名字）會對照譯文的句型換掉。玩的時候看到沒翻到的日文會記在 `mtt_seen.json`，下次安裝一起翻。
 - `override.cfg` 裡是腳本的絕對路徑：遊戲資料夾搬家後要重新安裝。
 
+## Unreal Engine
+
+- 適用封包是 `.utoc`＋`.ucas` 的遊戲（UE 4.27 以後）。文字從封包讀出來，譯文用 Unreal 自己的語言檔放在 `<專案>\Content\Localization\Game`。完全不動遊戲封包，「還原原版」就是刪掉這些檔案。
+- Oodle 壓縮的封包用附帶的 `games\mtt_oodle.exe` 解開（原始碼在 `tools/oodle`，使用 MIT 授權的 [oozextract](https://github.com/lvlvllvlvllvlvl/oozextract)）。
+- 保留遊戲原字型，缺的字由引擎內建的備用字型補。
+- 翻不到的：加密的封包、沒有文字編號而寫死的字、字串表、畫成圖片的字，以及本來就附語言檔的遊戲。兩句不同的字共用同一個編號時，只會翻第一句。
+
 ## 不能自動翻的引擎
 
 | 引擎 | 建議 |
 |---|---|
 | RPG Maker XP / VX、更舊的 WOLF、用 `.wolf` 封包的 WOLF Pro 3.5 以後、吉里吉里、Ren'Py、Godot 3 | 用 MTool 匯出原文，交給 [MTool 翻譯器](translation.zh-TW.md) 翻好再載回 |
-| Unreal | LunaTranslator 的畫面辨識（OCR） |
+| 只有 `.pak` 的 Unreal | LunaTranslator 的畫面辨識（OCR） |
 
 ## 譯文存在哪裡
 

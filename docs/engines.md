@@ -83,12 +83,19 @@ Once the translation center or `batch_translate.py` recognizes the engine, it in
 - The Japanese text comes from the game's translation files, scenes, resources and compiled scripts. Sentences the game assembles at run time (numbers, names) are matched against the translated pattern. Japanese seen while playing that wasn't translated goes to `mtt_seen.json` and is picked up by the next install.
 - The script path in `override.cfg` is absolute: install again after moving the game folder.
 
+## Unreal Engine
+
+- For games with `.utoc` + `.ucas` archives (UE 4.27 and later). Text is read from the archives, and the translation is added as Unreal's own language files in `<project>\Content\Localization\Game`. The game's archives are never touched; "Restore original" just deletes those files.
+- Oodle-compressed archives are opened with the bundled `games\mtt_oodle.exe` (source in `tools/oodle`, built on the MIT-licensed [oozextract](https://github.com/lvlvllvlvllvlvl/oozextract)).
+- The game font is kept; the engine draws missing characters with its built-in fallback font.
+- Not covered: encrypted archives, text hard-coded without an Unreal text key, string tables, text drawn as images, and games that already ship their own language files. When two different sentences share one key, only the first is translated.
+
 ## Engines that can't be translated automatically
 
 | Engine | Suggestion |
 |---|---|
 | RPG Maker XP / VX, older WOLF, WOLF Pro 3.5+ with `.wolf` archives, KiriKiri, Ren'Py, Godot 3 | Export the text with MTool, translate it with [MTool Translator](translation.md), load it back |
-| Unreal | LunaTranslator's on-screen OCR |
+| Unreal with only `.pak` archives | LunaTranslator's on-screen OCR |
 
 ## Where translations are stored
 

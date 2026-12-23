@@ -8,3 +8,4 @@ dist/
 self-check.txt
 downloads/
 .env
+target/

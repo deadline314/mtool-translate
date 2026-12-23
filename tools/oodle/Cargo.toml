@@ -1,0 +1,17 @@
+# games/mtt_oodle.exe 的原始碼：解開 Unreal 的 Oodle 壓縮區塊（oozextract，MIT 授權）。
+# 重新編譯（RUSTFLAGS 去掉執行檔裡的本機路徑；PowerShell，在這個資料夾）：
+#   $env:RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=. -C target-feature=+crt-static"; cargo build --release
+#   copy target\release\mtt_oodle.exe ..\..\games\
+[package]
+name = "mtt_oodle"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+oozextract = "=0.5.8"
+
+[profile.release]
+strip = true
+lto = true
+panic = "abort"

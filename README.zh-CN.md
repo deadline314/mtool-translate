@@ -13,7 +13,7 @@
 
 ## 能做什么
 
-- **6 种引擎自动翻译**：Unity、RPG Maker MV/MZ、WOLF RPG Editor、Clickteam Fusion、TyranoScript、Pixel Game Maker MV。认出引擎、装好翻译、整款预先翻完。
+- **9 种引擎自动翻译**：Unity、Unreal Engine、RPG Maker MV/MZ、RPG Maker VX Ace、WOLF RPG Editor、Clickteam Fusion、TyranoScript、Pixel Game Maker MV、Godot 4。认出引擎、装好翻译、整款预先翻完。
 - **本地 AI，免费、离线、不限量**：自动下载 llama.cpp 与日翻中专用模型（Sakura-GalTransl），AMD／NVIDIA／Intel 显卡都能跑；简体自动转台湾用语繁体。
 - **翻得像游戏**：人名前后一致、术语表、前文参考；`\C[2]`、`<color>` 这类控制码不会被翻坏。
 - **整个文件夹一次翻好**：一行指令把上百款游戏全部装好、翻完；中断了再跑会接着翻。
@@ -31,6 +31,7 @@
 | Pixel Game Maker MV | 写回 `project.json` | 微软正黑体 |
 | RPG Maker VX Ace | 翻译脚本插进加密封包 | 保留原字体，缺字用微软正黑体 |
 | Godot 4 | `override.cfg` 的 autoload 经由 Godot 翻译换成译文 | 保留原字体，缺字由系统补 |
+| Unreal Engine（有 `.utoc`＋`.ucas` 的） | 加上 Unreal 自己的语言文件，不动游戏封包 | 保留原字体，缺字由引擎补 |
 | RPG Maker XP／VX、吉里吉里、Ren'Py、Godot 3 | 用 MTool 导出原文，交给本程序翻 | — |
 
 各引擎的细节、备份位置与特例：[docs/engines.zh-CN.md](docs/engines.zh-CN.md)
