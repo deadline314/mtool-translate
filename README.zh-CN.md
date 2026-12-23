@@ -25,11 +25,13 @@
 |---|---|---|
 | Unity（Mono／IL2CPP） | BepInEx + XUnity.AutoTranslator，数据档文字整批预翻 | 保留原字体，缺字才补 |
 | RPG Maker MV／MZ | 游戏内插件，显示时换成译文 | 中文用微软正黑体 |
-| WOLF RPG Editor 2.2 以后 | 解包、翻好、写回 | 微软正黑体 |
+| WOLF RPG Editor 2.2 以后 | 解包、翻好、写回 | 保留游戏附的 `.ttf` 并补缺字，其余用微软正黑体 |
 | Clickteam Fusion 2.5 | 重写游戏 exe | 微软正黑体 |
 | TyranoScript | 写回剧本 | 加上微软正黑体 |
 | Pixel Game Maker MV | 写回 `project.json` | 微软正黑体 |
-| RPG Maker XP／VX／Ace、吉里吉里、Ren'Py、Godot | 用 MTool 导出原文，交给本程序翻 | — |
+| RPG Maker VX Ace | 翻译脚本插进加密封包 | 保留原字体，缺字用微软正黑体 |
+| Godot 4 | `override.cfg` 的 autoload 经由 Godot 翻译换成译文 | 保留原字体，缺字由系统补 |
+| RPG Maker XP／VX、吉里吉里、Ren'Py、Godot 3 | 用 MTool 导出原文，交给本程序翻 | — |
 
 各引擎的细节、备份位置与特例：[docs/engines.zh-CN.md](docs/engines.zh-CN.md)
 

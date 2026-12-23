@@ -20,9 +20,11 @@ from .rpgmaker_text import KANA, NOT_TEXT, nested_strings
 log = logging.getLogger(__name__)
 MAX_STRING = 200_000          # 整份劇本可能是一個字串
 MAX_LINE = 400
+SEPARATOR = re.compile(r"\t|,(?!\d{3}(?!\d))(?![^()（）]*[)）])")      # 表格的分隔；「1,000,000」和括號裡的逗號不算
 MAX_LOOKBACK = 4000           # 從第一個假名往前找長度欄位的距離
 MAX_FILE = 1_500_000_000      # 太大的檔案不讀，避免吃光記憶體
 KANA_UTF8 = re.compile(rb"\xe3[\x81-\x83][\x80-\xbf]")
+NOT_GAME = ("bepinex", "autotranslator", "monobleedingedge")
 SERIALIZED = ("level", "sharedassets", "resources.assets", "globalgamemanagers")
 
 
@@ -150,9 +152,18 @@ def _read(path):
 
 
 def strings(folder):
-    """遊戲裡所有含假名的字串（可能重複）。個別檔案讀不懂就跳過。"""
+    """遊戲裡所有含假名的字串（可能重複）。「日文@@英文」寫在同一條、顯示時才切開的，先切好。"""
+    for s in _strings(folder):
+        yield from (p for p in s.split("@@") if KANA.search(p))
+
+
+def _strings(folder):
+    """個別檔案讀不懂就跳過。"""
     for name in listdir(folder):
         data_dir = os.path.join(folder, name)
+        if name.lower() not in NOT_GAME and not name.endswith("_Data"):      # 有的遊戲把台詞表放在 exe 旁邊的資料夾
+            for p in glob.glob(os.path.join(glob.escape(data_dir), "*.[ct]sv")):
+                yield from (s for s in [_read(p).decode("utf-8-sig", "ignore")] if KANA.search(s))
         if not name.endswith("_Data") or not os.path.isdir(data_dir):
             continue
         jobs = []
@@ -191,8 +202,8 @@ def pieces(text):
         except (ValueError, RecursionError):
             pass
     for line in text.splitlines():
-        if "\t" in line or line.count(",") >= 2:
-            yield from (c.strip().strip('"') for c in re.split(r"[\t,]", line))
+        if len(SEPARATOR.findall(line)) >= 2 or "\t" in line:
+            yield from (c.strip().strip('"') for c in SEPARATOR.split(line))
         else:
             yield line
 
@@ -209,7 +220,8 @@ def lines(found):
 
 
 def _escape(s):
-    return s.replace("\\", "\\\\").replace("=", "\\=").replace("\r", "\\r").replace("\n", "\\n")
+    return s.replace("\\", "\\\\").replace("=", "\\=").replace("\r", "\\r").replace("\n", "\\n") \
+        .replace("//", r"\/\/")            # 沒跳脫的 // 會被當成註解
 
 
 # 程式當場拼的句子（標籤「說明」、前半＋數字＋後半）：XUnity 的 sr: 規則分段查譯文，_i 結尾的段照抄
@@ -230,7 +242,6 @@ def write_xunity(path, found, mapping):
             done = [p if not KANA.search(p) else out.get(p.strip()) for p in parts]
             if None not in done:
                 out.setdefault(text.strip(), "".join(done))
-    out = {k: v for k, v in out.items() if "//" not in k + v}   # // 在這個格式裡是註解
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8-sig", newline="\n") as f:

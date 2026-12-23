@@ -17,6 +17,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 
@@ -38,7 +39,7 @@ WORK = "_mtt_wolf"                       # 放在遊戲資料夾裡：譯文跟�
 TRANSLATION_FILE = "translation.json"
 STATE_FILE = "state.json"
 CHINESE_FONT = "Microsoft JhengHei"      # Windows 內建；遊戲原本的日文字型多半缺繁中字
-# ponytail: 依實測（3.207 可以、3.717 不行）抓 3.5 為界；UberWolf 支援新版保護後再放寬
+# ponytail: .wolf 封包的 Pro 依實測（3.207 可以、3.717 不行）抓 3.5 為界；.pak 封包的 3.722 實測可以
 PRO_LIMIT = 3.5
 SJIS_FROM = 2.2
 TOOL_TIMEOUT = 1800                      # 整包 Data.wolf 可能好幾 GB
@@ -46,6 +47,8 @@ SPACE_FACTOR = 1.2                       # 整包解開前要有的空間：封�
 
 NOT_FILE = re.compile(r"\.(png|jpe?g|bmp|gif|webp|ogg|wav|mp3|midi?|mp4|wmv|avi|ogv|txt|csv|dat|mps|"
                       r"ttf|otf|wolf|xxxxx)\s*$", re.I)
+TAG = re.compile(r"<[A-Z][^<>]*>")       # 「<IMAGE/A=…>」這類給遊戲腳本看的標籤，譯文裡要原封不動
+FILE_TOKEN = re.compile(r"[^\s\[\]<>\"]+\.(?:png|jpe?g|bmp|gif|webp|ogg|wav|mp3|midi?|mp4|wmv|avi|ogv)\b", re.I)   # 夾在文字裡的 \img[…png]
 FACE_TAG = re.compile(r"^@\d+$")         # 對話開頭的 @1：頭像編號，不是文字
 LINE_SPLIT = re.compile(r"(\r?\n)")
 SJIS_HINT = "可以改用 MTool：" + MTOOL_HINT
@@ -98,10 +101,15 @@ def game_exe(folder):
     return others[0] if others else ""
 
 
+def packs_of(data):
+    """Data 裡裝文字的封包檔名；新版 Pro 的副檔名是 .pak。"""
+    return [p + ext for p in TEXT_PACKS for ext in (".wolf", ".pak") if exists(data, p + ext)]
+
+
 def layout_of(folder):
     """split：Data 裡分開的封包；top：整包 Data.wolf；loose：已經是資料夾。"""
     data = os.path.join(folder, "Data")
-    if any(exists(data, p + ".wolf") for p in TEXT_PACKS):
+    if packs_of(data):
         return "split"
     if exists(folder, "Data.wolf"):
         return "top"
@@ -112,12 +120,14 @@ def layout_of(folder):
 
 def detect(folder):
     data = os.path.join(folder, "Data")
-    if not (exists(folder, "Data.wolf") or any(n.lower().endswith(".wolf") for n in listdir(data))
+    pak = any(n.lower().endswith(".pak") for n in listdir(data)) and \
+        (exists(data, "BasicData.pak") or exists(data, "BasicData"))       # 新版 Pro 的加密封包
+    if not (pak or exists(folder, "Data.wolf") or any(n.lower().endswith(".wolf") for n in listdir(data))
             or exists(data, "BasicData")):
         return None
     exe = game_exe(folder)
     version = exe_version(os.path.join(folder, exe)) if exe else None
-    return dict(exe=exe, version=version, pro="pro" in exe.lower())
+    return dict(exe=exe, version=version, pro="pro" in exe.lower() or pak, pak=pak)
 
 
 def is_utf8(dat_path):
@@ -187,14 +197,20 @@ def _lines(text):
 
 def _wanted(line, src_lang):
     s = line.strip()
-    return bool(s) and not FACE_TAG.match(s) and needs_translation(s, src_lang)
+    return bool(s) and not FACE_TAG.match(s) and not NOT_FILE.search(s) and needs_translation(s, src_lang)
+
+
+def file_names(data):
+    """Data 裡的圖片、音效檔名（不含副檔名，小寫）。遊戲會用「SE/＋變數＋.wav」組檔名，變數裡的檔名翻了就找不到檔案。"""
+    return {os.path.splitext(f)[0].lower() for _, _, files in os.walk(data) for f in files
+            if not f.lower().endswith((".dat", ".project", ".mps", ".wolf", BACKUP))}
 
 
 class Dump:
     """WolfTL 的 dump 資料夾：讀進來、找出要翻的字串、換成譯文、寫回去。"""
 
-    def __init__(self, folder):
-        self.folder = folder
+    def __init__(self, folder, names=()):
+        self.folder, self.names = folder, names
         self.files = {p: read_json(p) for p in sorted(glob.glob(os.path.join(folder, "**", "*.json"), recursive=True))}
         self.game_json = os.path.join(folder, "Game.json")
         docs = [d for p, d in self.files.items() if p != self.game_json]
@@ -224,12 +240,12 @@ class Dump:
         for box, i in self._slots():
             for line in _lines(box[i]):
                 s = line.strip()
-                if _wanted(line, src_lang):
+                if _wanted(line, src_lang) and s.lower() not in self.names:
                     seen.setdefault(s, None)
         return list(seen)
 
-    def apply(self, mapping, font=CHINESE_FONT, sjis=False):
-        """把每一行換成譯文（保留原本的換行與行首空白），換字型，存回檔案。回傳換掉的行數。"""
+    def apply(self, mapping, font=CHINESE_FONT, sjis=False, keep=()):
+        """把每一行換成譯文（保留原本的換行與行首空白），換字型（keep 裡的字型不換），存回檔案。回傳換掉的行數。"""
         changed = 0
 
         def tr(text):
@@ -238,7 +254,8 @@ class Dump:
             for part in LINE_SPLIT.split(text):
                 s = part.strip()
                 t = mapping.get(s)
-                if s and t and t != s:
+                if s and t and t != s and s.lower() not in self.names and not NOT_FILE.search(s) \
+                        and all(f in t for f in FILE_TOKEN.findall(s) + TAG.findall(s)):
                     out.append(part.replace(s, t, 1))
                     changed += 1
                 else:
@@ -250,9 +267,10 @@ class Dump:
             if not (sjis and box is game):      # 視窗標題用的是系統字型，借來的編碼會變成亂碼
                 box[i] = tr(box[i])
         if game is not None and font:
-            if not any(c in game.get("MainFont", "").lower() for c in CHINESE_FONTS):
+            main = game.get("MainFont", "")
+            if main not in keep and not any(c in main.lower() for c in CHINESE_FONTS):
                 game["MainFont"] = font
-            game["SubFonts"] = [font if f else f for f in game.get("SubFonts") or []]
+            game["SubFonts"] = [font if f and f not in keep else f for f in game.get("SubFonts") or []]
         for path, doc in self.files.items():
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(doc, f, ensure_ascii=False, indent=4)
@@ -268,6 +286,69 @@ def seed_from_mtool(folder, lines):
                 if src.strip() in want:
                     found.setdefault(src.strip(), dst.strip())
     return found
+
+
+# ---------------------------------------------------------------- 遊戲自己的字型
+
+def fill_fonts(root, chars, log=print):
+    """exe 旁邊的 .ttf 缺的字用微軟正黑體補進去（原檔留備份），回傳補齊的字型名稱：這些字型遊戲可以照用。"""
+    from fontTools.ttLib import TTFont
+    done = set()
+    for n in listdir(root):
+        path = os.path.join(root, n)
+        if not n.lower().endswith(".ttf") or n == wolf_sjis.FONT_FILE:
+            continue
+        try:
+            source = path + BACKUP if os.path.exists(path + BACKUP) else path
+            font = TTFont(source)
+            missing = {ord(c) for c in chars} - set(font.getBestCmap())
+            if missing:
+                _add_glyphs(font, missing)
+                tmp = path + ".mtt-tmp"
+                font.save(tmp)
+                if source == path:
+                    os.replace(path, path + BACKUP)
+                os.replace(tmp, path)
+            done.update(r.toUnicode() for r in font["name"].names if r.nameID in (1, 4, 16))
+            log(f"保留遊戲字型 {n}，補了 {len(missing):,} 個字")
+        except Exception as e:      # 字型百百種（壞檔、CFF 外框、字數滿了），補不了就照舊換成正黑體
+            log(f"字型 {n} 補不了字，改用微軟正黑體：{e}")
+    return done
+
+
+def _add_glyphs(font, codes):
+    from fontTools.pens.recordingPen import DecomposingRecordingPen
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    from fontTools.pens.transformPen import TransformPen
+    from fontTools.ttLib import TTFont
+    with TTFont(wolf_sjis.system_font(), fontNumber=0) as src:
+        cmap, glyphs, scale = src.getBestCmap(), src.getGlyphSet(), font["head"].unitsPerEm / src["head"].unitsPerEm
+        order, tables = list(font.getGlyphOrder()), [t for t in font["cmap"].tables if t.isUnicode() and t.format in (4, 12)]
+        glyf = font["glyf"]                 # 先讀進來再加名字
+        for tag in ("hmtx", "vmtx"):
+            font[tag] if tag in font else None
+        for code in sorted(codes & set(cmap)):
+            name, flat, pen = f"mtt{code:05X}", DecomposingRecordingPen(glyphs), TTGlyphPen(None)
+            glyphs[cmap[code]].draw(flat)
+            flat.replay(TransformPen(pen, (scale, 0, 0, scale, 0, 0)))
+            glyph = glyf.glyphs[name] = pen.glyph()
+            glyph.recalcBounds(glyf)
+            order.append(name)
+            left = getattr(glyph, "xMin", 0)
+            font["hmtx"][name] = (round(glyphs[cmap[code]].width * scale), left)
+            if "vmtx" in font:
+                font["vmtx"][name] = (font["head"].unitsPerEm, 0)
+            for t in tables:
+                if t.format == 12 or code < 0x10000:
+                    t.cmap[code] = name
+        font.setGlyphOrder(order)
+        glyf.setGlyphOrder(order)
+
+
+def restore_fonts(root):
+    for n in listdir(root):
+        if n.lower().endswith(".ttf" + BACKUP):
+            os.replace(os.path.join(root, n), os.path.join(root, n[:-len(BACKUP)]))
 
 
 # ---------------------------------------------------------------- 安裝、還原
@@ -316,17 +397,19 @@ def unpack(root, layout, log):
     """解開文字封包、原封包改名備份。回傳之後用來還原的資訊。"""
     data = os.path.join(root, "Data")
     if layout == "split":
-        packs = [p for p in TEXT_PACKS if exists(data, p + ".wolf")]
+        packs = packs_of(data)
+        folders = [os.path.join(data, os.path.splitext(p)[0]) for p in packs]
         try:
-            _run("unpack", ["-o", *[os.path.join(data, p + ".wolf") for p in packs]], log)
+            _run("unpack", ["-o", *[os.path.join(data, p) for p in packs]], log)
+            for p, d in zip(packs, folders):
+                if not os.path.isdir(d):
+                    raise InstallError(f"{p} 解開後找不到資料夾")
         except InstallError:
-            for p in packs:  # 解到一半失敗：清掉殘留的資料夾，遊戲照舊讀封包
-                shutil.rmtree(os.path.join(data, p), ignore_errors=True)
+            for d in folders:  # 解到一半失敗：清掉殘留的資料夾，遊戲照舊讀封包
+                shutil.rmtree(d, ignore_errors=True)
             raise
         for p in packs:
-            if not os.path.isdir(os.path.join(data, p)):
-                raise InstallError(f"{p}.wolf 解開後找不到資料夾")
-            os.replace(os.path.join(data, p + ".wolf"), os.path.join(data, p + ".wolf" + BACKUP))
+            os.replace(os.path.join(data, p), os.path.join(data, p + BACKUP))
         return {"packs": packs}
     if layout == "top":
         if os.path.exists(data):
@@ -349,12 +432,32 @@ def unpack(root, layout, log):
     return {}
 
 
+def packed_names(data, log):
+    """其他封包（圖片、音效）裡的檔名：檔名在封包裡是加密的，只能逐包解開、記下檔名再刪掉。解不開的包跳過。"""
+    names = set()
+    for n in listdir(data):
+        stem, ext = os.path.splitext(n)
+        pack, folder = os.path.join(data, n), os.path.join(data, stem)
+        if ext.lower() not in (".wolf", ".pak") or os.path.exists(folder) \
+                or shutil.disk_usage(data).free < os.path.getsize(pack) * SPACE_FACTOR:
+            continue
+        try:
+            _run("unpack", ["-o", pack], log)
+            names |= file_names(folder)
+        except InstallError as e:
+            log(f"{n} 解不開，跳過：{e}")
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+    return names
+
+
 def restore(root, layout, log=print):
     """回到安裝前：封包改回原名、刪掉解開的資料夾；資料夾版遊戲放回原檔。"""
     data = os.path.join(root, "Data")
     font = os.path.join(root, wolf_sjis.FONT_FILE)
     if os.path.exists(font):
         os.remove(font)
+    restore_fonts(root)
     if layout == "top" or exists(root, "Data.wolf" + BACKUP):
         if exists(root, "Data.wolf" + BACKUP):
             shutil.rmtree(data, ignore_errors=True)
@@ -362,13 +465,45 @@ def restore(root, layout, log=print):
         return
     restored = False
     for p in TEXT_PACKS:
-        bak = os.path.join(data, p + ".wolf" + BACKUP)
-        if os.path.exists(bak):
-            shutil.rmtree(os.path.join(data, p), ignore_errors=True)
-            os.replace(bak, os.path.join(data, p + ".wolf"))
-            restored = True
+        for pack in (p + ".wolf", p + ".pak"):
+            bak = os.path.join(data, pack + BACKUP)
+            if os.path.exists(bak):
+                shutil.rmtree(os.path.join(data, p), ignore_errors=True)
+                os.replace(bak, os.path.join(data, pack))
+                restored = True
     if not restored and os.path.isdir(_work(root, "original")):
         _copy_text_files(_work(root, "original"), data)
+
+
+# 資料庫表格開頭的「資料 ID 來源」：12xxxx 和 13xxxx 後面都多帶一個字串，WolfTL 0.6.2 只認得前者，遇到後者整個檔讀歪
+TABLE = re.compile(b"\xfe\xff\xff\xff(\xc0\xd4|\xd0\xfb)\x01\x00")
+KNOWN_MARK, NEW_MARK = b"\xc0\xd4", b"\xd0\xfb"
+
+
+def swap_table_marks(path, back=None):
+    """把 WolfTL 不認得的表格標記換成認得的，回傳換了第幾個；給 back 就把那幾個換回來。"""
+    with open(path, "rb") as f:
+        data = f.read()
+    if len(data) < 20:
+        return []
+    head, body, packed = data[:11], data[11:], data[10] == 0xC4
+    if packed:
+        import lz4.block
+        size, length = struct.unpack_from("<II", body)
+        body = lz4.block.decompress(body[8:8 + length], uncompressed_size=size)
+    marks = [m.start(1) for m in TABLE.finditer(body)]
+    todo = back if back is not None else [i for i, p in enumerate(marks) if body[p:p + 2] == NEW_MARK]
+    if not todo:
+        return []
+    body = bytearray(body)
+    for i in todo:
+        body[marks[i]:marks[i] + 2] = KNOWN_MARK if back is None else NEW_MARK
+    if packed:
+        blob = lz4.block.compress(bytes(body), store_size=False)
+        body = struct.pack("<II", len(body), len(blob)) + blob
+    with open(path, "wb") as f:
+        f.write(head + body)
+    return todo
 
 
 def install(root, info, translate, log=print, src_lang="ja"):
@@ -386,12 +521,18 @@ def install(root, info, translate, log=print, src_lang="ja"):
         marker = os.path.join(original, "BasicData", "CommonEvent.dat")
         if not os.path.exists(marker):
             raise InstallError("解開的資料裡沒有 BasicData/CommonEvent.dat，可能是不支援的封裝方式")
-        sjis = not is_utf8(marker)
-        dump_root = _work(root, "dump")
-        shutil.rmtree(dump_root, ignore_errors=True)
+        # 新版的檔頭也加密了，看不到 UTF-8 記號；3.5 之後一律是 UTF-8
+        sjis = not is_utf8(marker) and (info.get("version") or 0) < PRO_LIMIT
+        data = os.path.join(root, "Data")
+        names_in_use = file_names(data) | packed_names(data, log)
+        dump_root, source = _work(root, "dump"), _work(root, "source")
+        for d in (dump_root, source):
+            shutil.rmtree(d, ignore_errors=True)
+        _copy_text_files(original, source)
+        swapped = {os.path.basename(p): swap_table_marks(p) for p in glob.glob(os.path.join(glob.escape(source), "BasicData", "*Data*ase.dat"))}
         log("抽出遊戲文字…")
-        _run("wolftl", ["--create", original, dump_root], log)
-        dump = Dump(os.path.join(dump_root, "dump"))
+        _run("wolftl", ["--create", source, dump_root], log)
+        dump = Dump(os.path.join(dump_root, "dump"), names_in_use)
         lines = dump.lines(src_lang)
         out_path = _work(root, TRANSLATION_FILE)
         known = read_json(out_path) if os.path.exists(out_path) else {}
@@ -414,10 +555,18 @@ def install(root, info, translate, log=print, src_lang="ja"):
             wolf_sjis.make_font(wolf_sjis.system_font(), os.path.join(root, wolf_sjis.FONT_FILE), codes)
             table = str.maketrans(codes)
             mapping = {k: v.translate(table) for k, v in mapping.items()}
-        changed = dump.apply(mapping, wolf_sjis.FAMILY if sjis else CHINESE_FONT, sjis)
+            keep = ()
+        else:
+            keep = fill_fonts(root, {c for s in lines for c in mapping.get(s, s) if c > " "}, log)
+        changed = dump.apply(mapping, wolf_sjis.FAMILY if sjis else CHINESE_FONT, sjis, keep)
         log("寫回遊戲資料…")
-        _run("wolftl", ["--patch", original, dump_root], log)
+        _run("wolftl", ["--patch", source, dump_root], log)
+        for name, marks in swapped.items():
+            path = os.path.join(dump_root, "patched", "data", "BasicData", name)
+            if marks and os.path.exists(path):
+                swap_table_marks(path, back=marks)
         _copy_text_files(os.path.join(dump_root, "patched", "data"), os.path.join(root, "Data"))
+        shutil.rmtree(source, ignore_errors=True)
     except BaseException:
         restore(root, layout, log)  # 任何一步失敗都回到原狀：遊戲照常能玩
         raise
@@ -448,14 +597,14 @@ class WolfAdapter(Adapter):
         v = info.get("version")
         if v and v < SJIS_FROM:
             return f"WOLF {v:g} 太舊，資料是 Shift-JIS，中文字存不進去。" + SJIS_HINT
-        if info.get("pro") and v and v >= PRO_LIMIT:
-            return f"WOLF Pro {v:g} 有防解包保護，改過的資料遊戲不讀。" + SJIS_HINT
+        if info.get("pro") and not info.get("pak") and v and v >= PRO_LIMIT:
+            return f"WOLF Pro{f' {v:g}' if v else ''} 有防解包保護，改過的資料遊戲不讀。" + SJIS_HINT
         return None
 
     def is_installed(self, game):
         layout = read_state(game.root).get("layout")
         return bool(layout) and layout_of(game.root) in ("loose", "") and \
-            not any(exists(game.root, "Data", p + ".wolf") for p in TEXT_PACKS)
+            not packs_of(os.path.join(game.root, "Data"))
 
     def install(self, game, log=print, translate=None):
         if translate is None:

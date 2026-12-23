@@ -14,7 +14,7 @@
 
 ## MTool file workflow
 
-For engines that can't be translated automatically (RPG Maker VX Ace, KiriKiri, Ren'Py and others):
+For engines that can't be translated automatically (RPG Maker XP / VX, KiriKiri, Ren'Py and others):
 
 1. Open the game in MTool → translation page → "導出原文" (Export source) to get `ManualTransFile.json`.
 2. Drag the file into the MTool Translator window (or use "瀏覽…" (Browse), or drop it on the exe icon). The output goes to `ManualTransFile_translated.json` in the same folder by default.

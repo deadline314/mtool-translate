@@ -36,6 +36,7 @@ Once the translation center or `batch_translate.py` recognizes the engine, it in
   - Messages, menus, the database and plugin parameters.
   - Text drawn straight onto a canvas.
   - Language files of localization plugins such as IAVRA Localization.
+  - `data` folders packed into the exe with Enigma Virtual Box (uncompressed). The exe itself isn't changed.
 - Chinese is drawn in Microsoft JhengHei. Set the plugin parameter "字型" (Font) to `none` to keep the game's font.
 - MTool translation files found in the game folder are imported, and Simplified Chinese is converted to Taiwan-style Traditional.
 - Consistent names: each character's name is fixed first (preferring the most common rendering in existing translations), then used as a glossary for the other lines; older lines that disagree are retranslated.
@@ -45,10 +46,12 @@ Once the translation center or `batch_translate.py` recognizes the engine, it in
 ## WOLF RPG Editor
 
 - Version 2.2 and later, 3.x, and Pro before and after 3.2.
-- After the game closes, [UberWolf](https://github.com/Sinflower/UberWolf) unpacks the text archives and [WolfTL](https://github.com/Sinflower/WolfTL) extracts the text. The whole game is translated and written back, with Microsoft JhengHei as the font.
+- After the game closes, [UberWolf](https://github.com/Sinflower/UberWolf) unpacks the text archives and [WolfTL](https://github.com/Sinflower/WolfTL) extracts the text. The whole game is translated and written back.
 - The original archives are renamed `*.wolf.mtt-backup`. MTool translation files in the game folder are reused line by line.
+- Fonts: a `.ttf` shipped next to the exe is kept, with its missing Chinese glyphs added from Microsoft JhengHei (the original is backed up). Any other font is replaced with Microsoft JhengHei.
 - WOLF 2.x stores text in Shift-JIS, which has no room for characters such as 你, 她 and 嗎. The tool borrows codes of kanji the game never uses and ships a matching font, `mtt_chinese.ttf`.
-- Newer WOLF Pro (3.5 and later) is protected against unpacking and ignores modified data; the tool suggests MTool instead.
+- Newer WOLF Pro games with `.pak` archives are handled the same way (tested with 3.722). WOLF Pro 3.5+ games that still use `.wolf` archives ignore modified data; the tool suggests MTool instead.
+- Strings that match a real image or sound file name are never translated, because games build file paths from them.
 
 ## Clickteam Fusion 2.5
 
@@ -66,11 +69,25 @@ Once the translation center or `batch_translate.py` recognizes the engine, it in
 
 - After the game closes, translations and fonts are written into `project.json`; the original is backed up as `project.json.mtt-backup`.
 
+## RPG Maker VX Ace
+
+- Text is read straight from the encrypted `Game.rgss3a` (plus MTool's exported list, if the folder has one), and a translation script is inserted before `Main`.
+- Only the script entry of the archive changes: the new scripts are appended and its 16-byte index entry is repointed. "Restore original" writes those bytes back and trims the file. Details are kept in `mtt_rgss_state.json`.
+- The game font is kept. Characters it lacks become their Japanese form (說 → 説); the rest are drawn in Microsoft JhengHei at the same size.
+- Old RPG Maker can't open folders whose path has characters outside the system code page (戯 on a Traditional Chinese system shows "File corrupted"). Rename that character.
+
+## Godot 4
+
+- An `override.cfg` next to the exe loads `mtt_godot.gd`; the `.pck` is never touched. Games packed into a single exe (no separate `.pck`) work the same way.
+- Install starts the game once so the script can read out the game's own Japanese translation files; the game then closes itself.
+- The Japanese text comes from the game's translation files, scenes, resources and compiled scripts. Sentences the game assembles at run time (numbers, names) are matched against the translated pattern. Japanese seen while playing that wasn't translated goes to `mtt_seen.json` and is picked up by the next install.
+- The script path in `override.cfg` is absolute: install again after moving the game folder.
+
 ## Engines that can't be translated automatically
 
 | Engine | Suggestion |
 |---|---|
-| RPG Maker XP / VX / VX Ace, older WOLF, newer WOLF Pro (3.5+), KiriKiri, Ren'Py, Godot | Export the text with MTool, translate it with [MTool Translator](translation.md), load it back |
+| RPG Maker XP / VX, older WOLF, WOLF Pro 3.5+ with `.wolf` archives, KiriKiri, Ren'Py, Godot 3 | Export the text with MTool, translate it with [MTool Translator](translation.md), load it back |
 | Unreal | LunaTranslator's on-screen OCR |
 
 ## Where translations are stored

@@ -79,7 +79,7 @@ def plugin_enabled(web):
         _, plugins = read_plugins(os.path.join(web, "js", "plugins.js"))
         with open(os.path.join(web, "js", "plugins", PLUGIN_NAME + ".js"), "rb") as a, \
                 open(_plugin_source(), "rb") as b:
-            current = a.read() == b.read()
+            current = a.read().replace(b"\r\n", b"\n") == b.read().replace(b"\r\n", b"\n")   # git 取出可能是 CRLF
     except (OSError, InstallError):
         return False
     return current and any(isinstance(p, dict) and p.get("name") == PLUGIN_NAME and p.get("status")

@@ -68,6 +68,43 @@ class DumpTest(unittest.TestCase):
         self.assertNotIn("薬草", lines)   # 資料庫查找用的名稱：連資料庫裡同字的值也不翻
         self.assertEqual(lines.count("「こんにちは」"), 1)
 
+    def test_real_file_names_stay_untouched(self):
+        """遊戲用「SE/＋變數＋.wav」組檔名：變數裡的檔名、夾在文字裡的圖片路徑翻了就找不到檔案。"""
+        data = os.path.join(self.d, "Data")
+        for n in ("SE/Ev01タイトル.wav", "BasicData/村へようこそ.dat"):
+            os.makedirs(os.path.dirname(os.path.join(data, n)), exist_ok=True)
+            open(os.path.join(data, n), "wb").close()
+        write(os.path.join(self.d, "common", "1.json"), {"commands": [
+            cmd(122, "ev01タイトル"), message("SE/音.ogg\nこれは文字"), message("\\img[MapData/洞窟1.png]どうくつ"), message("<IMAGE/A=背景>")]})
+        dump = wolf.Dump(self.d, wolf.file_names(data))
+        lines = dump.lines()
+        self.assertNotIn("ev01タイトル", lines)
+        self.assertNotIn("SE/音.ogg", lines)
+        self.assertIn("これは文字", lines)
+        self.assertIn("村へようこそ", lines)          # .dat 不算遊戲會用到的檔名
+        dump.apply({"ev01タイトル": "標題", "\\img[MapData/洞窟1.png]どうくつ": "\\img[MapData/洞穴1.png]洞穴", "<IMAGE/A=背景>": "<IMAGE/A=背景圖>"})
+        cmds = read_json(os.path.join(self.d, "common", "1.json"))["commands"]
+        self.assertEqual(cmds[0]["stringArgs"], ["ev01タイトル"])
+        self.assertIn("洞窟1.png", cmds[2]["stringArgs"][0])
+        self.assertEqual(cmds[3]["stringArgs"], ["<IMAGE/A=背景>"])
+
+    def test_unknown_table_mark_is_swapped_and_restored(self):
+        import lz4.block
+        body = b"\2\0\0\0" + b"\xfe\xff\xff\xff\xc0\xd4\1\0" + b"abcd" * 9 + b"\xfe\xff\xff\xff\xd0\xfb\1\0" + b"efgh" * 9
+        blob = lz4.block.compress(body, store_size=False)
+        path = os.path.join(self.d, "CDataBase.dat")
+        for head, raw in ((b"\0" * 10 + b"\xc1", body), (b"\0" * 10 + b"\xc4", struct.pack("<II", len(body), len(blob)) + blob)):
+            with open(path, "wb") as f:
+                f.write(head + raw)
+            self.assertEqual(wolf.swap_table_marks(path), [1])
+            self.assertEqual(wolf.swap_table_marks(path), [])
+            wolf.swap_table_marks(path, back=[1])
+            with open(path, "rb") as f:
+                new = f.read()[11:]
+            if head[10] == 0xC4:
+                new = lz4.block.decompress(new[8:], uncompressed_size=len(body))
+            self.assertEqual(new, body)
+
     def test_apply_keeps_structure_and_switches_font(self):
         dump = wolf.Dump(self.d)
         n = dump.apply({"「こんにちは」": "「你好」", "よろしくね": "請多指教", "村へようこそ": "歡迎來到村莊"})
@@ -90,8 +127,8 @@ class FakeTools:
     def __call__(self, tool, args, log, cwd=None):
         self.calls.append(tool)
         if tool == "unpack":
-            for pack in [a for a in args if a.endswith(".wolf")]:
-                base = pack[:-5]
+            for pack in args[1:]:
+                base = os.path.splitext(pack)[0]
                 if os.path.basename(base) == "Data":  # 整包 Data.wolf
                     for p in wolf.TEXT_PACKS:
                         self._pack(os.path.join(base, p), p)
@@ -111,7 +148,7 @@ class FakeTools:
 
     def _pack(self, folder, name):
         os.makedirs(folder, exist_ok=True)
-        files = {"BasicData": ("CommonEvent.dat", "Game.dat", "icon.png"), "MapData": ("Map001.mps",)}[name]
+        files = {"BasicData": ("CommonEvent.dat", "Game.dat", "icon.png"), "MapData": ("Map001.mps",)}.get(name, ("説明です.png",))
         for n in files:
             with open(os.path.join(folder, n), "wb") as f:
                 f.write(self.head + b"original")
@@ -168,6 +205,36 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(done["村へようこそ"], "歡迎光臨")
         self.assertEqual(done["よろしくね"], "多指教")  # 多行條目逐行對上
         self.assertEqual(done["はい"], "譯はい")
+
+    @unittest.skipUnless(os.path.exists(r"C:\Windows\Fonts\msjh.ttc"), "要有微軟正黑體")
+    def test_game_font_is_kept_and_missing_glyphs_are_added(self):
+        from fontTools.fontBuilder import FontBuilder
+        from fontTools.pens.ttGlyphPen import TTGlyphPen
+        from fontTools.ttLib import TTFont
+        path = os.path.join(self.root, "しね.ttf")
+        fb = FontBuilder(1000, isTTF=True)
+        fb.setupGlyphOrder([".notdef", "a"])
+        fb.setupCharacterMap({ord("あ"): "a"})
+        fb.setupGlyf({n: TTGlyphPen(None).glyph() for n in (".notdef", "a")})
+        fb.setupHorizontalMetrics({".notdef": (500, 0), "a": (1000, 0)})
+        fb.setupHorizontalHeader(ascent=880, descent=-120)
+        fb.setupNameTable({"familyName": "しねきゃぷしょん", "styleName": "Regular"})
+        fb.setupOS2()
+        fb.setupPost()
+        fb.save(path)
+        with open(path, "rb") as f:
+            before = f.read()
+        self.game.adapter.install(self.game, log=lambda m: None, translate=translate_all)
+        with TTFont(path) as font:
+            self.assertEqual(font["cmap"].getBestCmap()[ord("あ")], "a")        # 原本的字不動
+            glyph = font["glyf"][font["cmap"].getBestCmap()[ord("譯")]]
+            self.assertGreater(glyph.numberOfContours, 0)
+            self.assertLess(glyph.xMax, 1100)                                  # 縮到這個字型的單位
+        game = read_json(os.path.join(self.root, wolf.WORK, "dump", "dump", "Game.json"))
+        self.assertEqual((game["MainFont"], game["SubFonts"]), ("しねきゃぷしょん", ["しねきゃぷしょん", ""]))
+        self.game.adapter.uninstall(self.game)
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), before)
 
     @unittest.skipUnless(os.path.exists(r"C:\Windows\Fonts\msjh.ttc"), "要有微軟正黑體")
     def test_sjis_game_borrows_unused_codes_and_ships_a_font(self):
@@ -239,6 +306,31 @@ class DetectTest(unittest.TestCase):
         self.assertIn("Shift-JIS", a.unsupported_reason(Game(d, a, {"version": 2.1, "pro": False})))
         self.assertIn("防解包", a.unsupported_reason(Game(d, a, {"version": 3.717, "pro": True})))
         self.assertIsNone(a.unsupported_reason(Game(d, a, {"version": 3.207, "pro": True})))
+
+    def test_new_pro_pak_installs_and_restores(self):
+        """新版 Pro（.pak）：檔頭加密看不到 UTF-8 記號；圖片包裡的檔名不翻，解開的暫存要刪掉。"""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        data = os.path.join(d, "Data")
+        os.makedirs(data)
+        packs = ["BasicData.pak", "MapData.pak", "Picture.pak"]
+        for name in packs + ["../GamePro.exe"]:
+            open(os.path.join(data, name), "wb").close()
+        g = games.find_game(os.path.join(d, "GamePro.exe"))
+        g.info["version"] = 3.722
+        self.assertIsNone(g.adapter.unsupported_reason(g))
+        tools = FakeTools(utf8=False)
+        with mock.patch.object(wolf, "_run", tools):
+            g.adapter.install(g, log=lambda m: None, translate=translate_all)
+        self.assertTrue(g.adapter.is_installed(g))
+        self.assertIsNone(g.adapter.unsupported_reason(games.find_game(os.path.join(d, "GamePro.exe"))))
+        with open(os.path.join(data, "BasicData", "CommonEvent.dat"), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        self.assertIn("譯「こんにちは」", text)
+        self.assertNotIn("譯説明です", text)
+        self.assertFalse(os.path.exists(os.path.join(data, "Picture")))
+        g.adapter.uninstall(g)
+        self.assertEqual(sorted(os.listdir(data)), packs)
 
     def test_found_through_find_game(self):
         d = tempfile.mkdtemp()

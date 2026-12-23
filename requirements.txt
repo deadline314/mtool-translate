@@ -1,4 +1,5 @@
 anthropic>=1.15
 py7zr>=0.21  # 遊戲翻譯中心：解 Unity 中文字型包
 lz4>=4.0  # 解開 Unity 的壓縮資料檔，抽出文字預翻
+fonttools>=4.40  # WOLF：遊戲自己的字型缺的中文字補進去
 opencc>=1.1  # 本地模型 Sakura 只輸出簡體，轉成台灣用語繁體

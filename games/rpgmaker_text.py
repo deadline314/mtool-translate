@@ -7,6 +7,7 @@ import glob
 import json
 import os
 import re
+import struct
 
 from translator import read_json
 from translator.text import needs_translation
@@ -17,6 +18,7 @@ NAME_FIELDS = ("name", "nickname", "profile", "description", "message1", "messag
 DB_FILES = {"Actors", "Classes", "Skills", "Items", "Weapons", "Armors", "Enemies", "States"}
 SKIP_FILES = {"Animations", "Tilesets", "MapInfos"}     # 只有編輯器看得到的名稱
 SYSTEM_FIELDS = ("gameTitle", "currencyUnit", "terms", "elements", "skillTypes", "weaponTypes", "armorTypes", "equipTypes")
+EVB_FILE = re.compile(rb"((?:[^\0-\x1f]\0|[^\0][^\0])+?\.\0(?:\w\0)+)\0\0\x02(?=.{53})", re.S)
 MAP_FILE = re.compile(r"^Map\d+$")
 # 程式裡的字串；註解也要認得（但不取），裡面的引號才不會被當成字串開頭
 STRING_LITERAL = re.compile(r'/\*.*?\*/|//[^\n]*|"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'|`((?:[^`\\]|\\.)*)`', re.S)
@@ -170,8 +172,35 @@ def _own_scripts(web):
                     yield read(path)
 
 
+def _embedded(web):
+    """用 Enigma Virtual Box 把 data 資料夾塞進 exe 的遊戲：照檔案表依序切出每個 json。外掛照樣掛得上，exe 不用改。
+    ponytail: 只讀沒壓縮的；打包時選了壓縮的切出來不是 json，會被跳過"""
+    for exe in glob.glob(os.path.join(glob.escape(web), "*.exe")):
+        with open(exe, "rb") as f:
+            data = f.read()
+        start = data.find(b"EVB\0")
+        if start < 0:
+            continue
+        # 檔案表是一串「UTF-16 檔名、類型 2、53 位元組的屬性（結尾 4 位元組是大小）」，內容接在表後面、照同樣的順序排
+        entries, at = [], start
+        while m := EVB_FILE.search(data, at, at + 1024):        # 1 KB 內沒有下一筆就是離開檔案表了
+            at = m.end() + 53
+            entries.append((m.group(1).decode("utf-16-le", "replace"), struct.unpack_from("<I", data, at - 4)[0]))
+        at += 4
+        for name, size in entries:
+            stem, ext = os.path.splitext(name)
+            if ext.lower() == ".json" and stem not in SKIP_FILES:
+                try:
+                    yield stem, json.loads(data[at:at + size].decode("utf-8-sig"))
+                except (ValueError, RecursionError):
+                    pass
+            at += size
+
+
 def _documents(web):
     root = glob.escape(web)
+    if not os.path.isdir(os.path.join(web, "data")):
+        yield from _embedded(web)
     for path in sorted(glob.glob(os.path.join(root, "data", "*.json")) + glob.glob(os.path.join(root, "scenario", "*.json"))):
         name = os.path.splitext(os.path.basename(path))[0]
         if name in SKIP_FILES:

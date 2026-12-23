@@ -905,7 +905,7 @@ def _hub_check():
     import hub  # noqa: F401
     import local_model  # noqa: F401
     import service_picker  # noqa: F401
-    for name in ("mtt_translate.js", "mtt_font.cs"):
+    for name in ("mtt_translate.js", "mtt_font.cs", "mtt_rgss.rb", "mtt_godot.gd"):
         plugin = resource_path(os.path.join("games", name))
         if not os.path.exists(plugin):
             raise FileNotFoundError(plugin)

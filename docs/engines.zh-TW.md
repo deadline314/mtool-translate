@@ -36,6 +36,7 @@
   - 訊息、選單、資料庫、外掛參數。
   - 直接畫在畫布上的文字。
   - 多語系外掛（例如 IAVRA Localization）的語言檔。
+  - 用 Enigma Virtual Box 包進 exe 的 `data` 資料夾（沒壓縮的），exe 本身不改。
 - 中文用微軟正黑體顯示。外掛參數「字型」填 `none` 可以關掉，改用遊戲原字型。
 - 遊戲資料夾裡的 MTool 翻譯檔會一併匯入，簡體自動轉成台灣用語繁體。
 - 人名前後一致：先定每個角色的譯名（優先沿用原有譯文裡最常見的叫法），再當術語表翻其他句子，叫法不同的舊譯文會重翻。
@@ -45,10 +46,12 @@
 ## WOLF RPG Editor
 
 - 適用 2.2 以後、3.x，含 Pro 3.2 前後。
-- 遊戲關掉後，用 [UberWolf](https://github.com/Sinflower/UberWolf) 解開文字封包、[WolfTL](https://github.com/Sinflower/WolfTL) 抽出文字，整款翻好後寫回，字型換成微軟正黑體。
+- 遊戲關掉後，用 [UberWolf](https://github.com/Sinflower/UberWolf) 解開文字封包、[WolfTL](https://github.com/Sinflower/WolfTL) 抽出文字，整款翻好後寫回。
 - 原封包改名成 `*.wolf.mtt-backup`。遊戲資料夾裡 MTool 的翻譯檔會逐行沿用。
+- 字型：exe 旁邊的 `.ttf` 照用，缺的中文字從微軟正黑體補進去（原檔有備份）；其他字型換成微軟正黑體。
 - WOLF 2.x 的資料是 Shift-JIS，存不下「你、她、嗎」這類字：借用遊戲沒用到的漢字編碼，再配一個字形對應好的字型 `mtt_chinese.ttf`。
-- 新版 WOLF Pro（3.5 以後）有防解包保護，改過的資料遊戲不讀，提示改用 MTool。
+- 新版 WOLF Pro 的 `.pak` 封包做法相同（實測 3.722 可以）。3.5 以後但仍用 `.wolf` 封包的 Pro 不讀改過的資料，提示改用 MTool。
+- 跟圖片、音效檔名相同的字串一律不翻：遊戲會拿它們組出檔案路徑。
 
 ## Clickteam Fusion 2.5
 
@@ -66,11 +69,25 @@
 
 - 遊戲關掉後把譯文與字型寫進 `project.json`，原檔備份成 `project.json.mtt-backup`。
 
+## RPG Maker VX Ace
+
+- 文字直接從加密的 `Game.rgss3a` 讀（資料夾有 MTool 匯出的原文清單也會用上），翻譯腳本插在 `Main` 前面。
+- 封包只動腳本那一筆：新腳本接在檔尾、改它 16 bytes 的索引。「還原原版」把那 16 bytes 寫回、截掉檔尾，紀錄在 `mtt_rgss_state.json`。
+- 保留遊戲原字型。它沒有的字先換成日文字形（說 → 説），還是沒有的用同字級的微軟正黑體畫。
+- 舊版 RPG Maker 開不了路徑裡有系統編碼以外字元的資料夾（繁中系統的「戯」會顯示 File corrupted），把那個字改掉就好。
+
+## Godot 4
+
+- exe 旁邊放 `override.cfg` 載入 `mtt_godot.gd`，不動 `.pck`。資料包塞在 exe 裡的單一 exe 遊戲也一樣能裝。
+- 安裝時會開一次遊戲，由腳本讀出遊戲自己的日文翻譯檔，讀完遊戲會自己關掉。
+- 原文取自遊戲的翻譯檔、場景、資源和編譯過的腳本。遊戲當場組的句子（數字、名字）會對照譯文的句型換掉。玩的時候看到沒翻到的日文會記在 `mtt_seen.json`，下次安裝一起翻。
+- `override.cfg` 裡是腳本的絕對路徑：遊戲資料夾搬家後要重新安裝。
+
 ## 不能自動翻的引擎
 
 | 引擎 | 建議 |
 |---|---|
-| RPG Maker XP / VX / VX Ace、更舊的 WOLF、新版 WOLF Pro（3.5 以後）、吉里吉里、Ren'Py、Godot | 用 MTool 匯出原文，交給 [MTool 翻譯器](translation.zh-TW.md) 翻好再載回 |
+| RPG Maker XP / VX、更舊的 WOLF、用 `.wolf` 封包的 WOLF Pro 3.5 以後、吉里吉里、Ren'Py、Godot 3 | 用 MTool 匯出原文，交給 [MTool 翻譯器](translation.zh-TW.md) 翻好再載回 |
 | Unreal | LunaTranslator 的畫面辨識（OCR） |
 
 ## 譯文存在哪裡

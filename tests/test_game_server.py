@@ -155,6 +155,25 @@ class FallbackTest(unittest.TestCase):
         self.assertEqual(third.calls, ["壊アリス"])  # 第三個只補翻第二個沒翻成的那行
         self.assertTrue(any("換下一個" in m for m in logs))
 
+    def test_broken_local_model_is_restarted_once(self):
+        import local_model
+        name = next(iter(local_model.MODEL_BY_ID.values())).name
+        made = []
+
+        class Lost(FakeMT):
+            def translate(self, text):
+                raise FatalError("HTTP 500 ErrorDeviceLost")
+
+        def make():
+            made.append(1)
+            return Job(Lost() if len(made) == 1 else FakeMT(), JobConfig(retries=0))
+        out = os.path.join(tempfile.mkdtemp(), "t.json")
+        with mock.patch.object(game_server, "chain_steps", return_value=[(name, make)]), \
+                mock.patch.object(game_server, "stop_local") as stop:
+            r = translate_with_fallback(_sanitize({}), ["はい"], out, lambda m: None)
+        self.assertEqual((r["failed"], len(made)), (0, 2))   # 重開後同一款接著翻完
+        self.assertGreaterEqual(stop.call_count, 1)
+
     def test_chain_order_uses_keys_and_local_model_last(self):
         s = _sanitize({"provider": "mymemory", "local_model": "hy-mt2-1.8b",
                        "per_provider": {"deepl": {"api_key": "k:fx"}}})

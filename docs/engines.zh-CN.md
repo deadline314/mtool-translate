@@ -36,6 +36,7 @@
   - 消息、菜单、数据库、插件参数。
   - 直接画在画布上的文字。
   - 多语系插件（例如 IAVRA Localization）的语言档。
+  - 用 Enigma Virtual Box 包进 exe 的 `data` 文件夹（没压缩的），exe 本身不改。
 - 中文用微软正黑体显示。插件参数「字体」填 `none` 可以关掉，改用游戏原字体。
 - 游戏文件夹里的 MTool 翻译档会一并导入，简体自动转成台湾用语繁体。
 - 人名前后一致：先定每个角色的译名（优先沿用原有译文里最常见的叫法），再当术语表翻其他句子，叫法不同的旧译文会重翻。
@@ -45,10 +46,12 @@
 ## WOLF RPG Editor
 
 - 适用 2.2 以后、3.x，含 Pro 3.2 前后。
-- 游戏关掉后，用 [UberWolf](https://github.com/Sinflower/UberWolf) 解开文字封包、[WolfTL](https://github.com/Sinflower/WolfTL) 抽出文字，整款翻好后写回，字体换成微软正黑体。
+- 游戏关掉后，用 [UberWolf](https://github.com/Sinflower/UberWolf) 解开文字封包、[WolfTL](https://github.com/Sinflower/WolfTL) 抽出文字，整款翻好后写回。
 - 原封包改名成 `*.wolf.mtt-backup`。游戏文件夹里 MTool 的翻译档会逐行沿用。
+- 字体：exe 旁边的 `.ttf` 照用，缺的中文字从微软正黑体补进去（原档有备份）；其他字体换成微软正黑体。
 - WOLF 2.x 的数据是 Shift-JIS，存不下「你、她、吗」这类字：借用游戏没用到的汉字编码，再配一个字形对应好的字体 `mtt_chinese.ttf`。
-- 新版 WOLF Pro（3.5 以后）有防解包保护，改过的数据游戏不读，提示改用 MTool。
+- 新版 WOLF Pro 的 `.pak` 封包做法相同（实测 3.722 可以）。3.5 以后但仍用 `.wolf` 封包的 Pro 不读改过的数据，提示改用 MTool。
+- 跟图片、音效文件名相同的字符串一律不翻：游戏会拿它们组出文件路径。
 
 ## Clickteam Fusion 2.5
 
@@ -66,11 +69,25 @@
 
 - 游戏关掉后把译文与字体写进 `project.json`，原档备份成 `project.json.mtt-backup`。
 
+## RPG Maker VX Ace
+
+- 文字直接从加密的 `Game.rgss3a` 读（文件夹有 MTool 导出的原文清单也会用上），翻译脚本插在 `Main` 前面。
+- 封包只动脚本那一笔：新脚本接在档尾、改它 16 bytes 的索引。「还原原版」把那 16 bytes 写回、截掉档尾，纪录在 `mtt_rgss_state.json`。
+- 保留游戏原字体。它没有的字先换成日文字形（繁体的「說」→ 日文的「説」），还是没有的用同字级的微软正黑体画。
+- 旧版 RPG Maker 开不了路径里有系统编码以外字符的文件夹（繁中系统的「戯」会显示 File corrupted），把那个字改掉就好。
+
+## Godot 4
+
+- exe 旁边放 `override.cfg` 加载 `mtt_godot.gd`，不动 `.pck`。数据包塞在 exe 里的单一 exe 游戏也一样能装。
+- 安装时会开一次游戏，由脚本读出游戏自己的日文翻译档，读完游戏会自己关掉。
+- 原文取自游戏的翻译档、场景、资源和编译过的脚本。游戏当场组的句子（数字、名字）会对照译文的句型换掉。玩的时候看到没翻到的日文会记在 `mtt_seen.json`，下次安装一起翻。
+- `override.cfg` 里是脚本的绝对路径：游戏文件夹搬家后要重新安装。
+
 ## 不能自动翻的引擎
 
 | 引擎 | 建议 |
 |---|---|
-| RPG Maker XP / VX / VX Ace、更旧的 WOLF、新版 WOLF Pro（3.5 以后）、吉里吉里、Ren'Py、Godot | 用 MTool 导出原文，交给 [MTool 翻译器](translation.zh-CN.md) 翻好再载回 |
+| RPG Maker XP / VX、更旧的 WOLF、用 `.wolf` 封包的 WOLF Pro 3.5 以后、吉里吉里、Ren'Py、Godot 3 | 用 MTool 导出原文，交给 [MTool 翻译器](translation.zh-CN.md) 翻好再载回 |
 | Unreal | LunaTranslator 的画面辨识（OCR） |
 
 ## 译文存在哪里

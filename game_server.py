@@ -104,32 +104,44 @@ def translate_with_fallback(settings, entries, out_path, on_log=print, on_start=
             stop_local()
 
 
+def _is_local(name):
+    lm = sys.modules.get("local_model")
+    return bool(lm) and any(m.name == name for m in lm.MODEL_BY_ID.values())
+
+
 def _run_chain(steps, entries, out_path, on_log, on_start, on_end, glossary):
     result, last_err = None, None
     for name, make in steps:
-        try:
-            job = make()
-        except TranslatorError as e:
-            on_log(f"略過 {name}：{e}")
-            last_err = e
-            continue
-        job.on_log = on_log
-        job.glossary = {**glossary, **job.glossary}  # 使用者自己的術語表優先
-        if on_start:
-            on_start(job)
-        on_log(f"使用 {name} 翻譯")
-        try:
-            result = job.translate(entries, out_path)
-        except FatalError as e:
-            on_log(f"{name} 無法繼續（{e}），換下一個")
-            last_err = e
-            continue
-        finally:
-            if on_end:
-                on_end(job)
-        if result["stopped"] or not result["failed"]:
-            return result
-        on_log(f"{name}：{result['failed']:,} 行沒翻成，交給下一個重翻")
+        for retried in (False, True):
+            try:
+                job = make()
+            except TranslatorError as e:
+                on_log(f"略過 {name}：{e}")
+                last_err = e
+                break
+            job.on_log = on_log
+            job.glossary = {**glossary, **job.glossary}  # 使用者自己的術語表優先
+            if on_start:
+                on_start(job)
+            on_log(f"使用 {name} 翻譯")
+            try:
+                result = job.translate(entries, out_path)
+            except FatalError as e:
+                if not retried and _is_local(name):
+                    # 顯示卡驅動重置（Vulkan DeviceLost）後伺服器還活著、卻每個請求都 500：重開再試一次
+                    on_log(f"{name} 出錯（{e}），重開本地模型再試一次")
+                    stop_local()
+                    continue
+                on_log(f"{name} 無法繼續（{e}），換下一個")
+                last_err = e
+                break
+            finally:
+                if on_end:
+                    on_end(job)
+            if result["stopped"] or not result["failed"]:
+                return result
+            on_log(f"{name}：{result['failed']:,} 行沒翻成，交給下一個重翻")
+            break
     if result is not None:
         return result
     raise last_err or FatalError("沒有可用的翻譯服務")

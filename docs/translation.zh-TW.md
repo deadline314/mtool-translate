@@ -14,7 +14,7 @@
 
 ## MTool 翻譯檔流程
 
-不能自動翻的引擎（RPG Maker VX Ace、吉里吉里、Ren'Py…）用這個流程：
+不能自動翻的引擎（RPG Maker XP / VX、吉里吉里、Ren'Py…）用這個流程：
 
 1. 用 MTool 開啟遊戲 → 翻譯頁 →「導出原文」，得到 `ManualTransFile.json`。
 2. 把檔案拖進 MTool翻譯器視窗（或按「瀏覽…」、或直接拖到 exe 圖示上），譯文預設輸出到同資料夾的 `ManualTransFile_translated.json`。

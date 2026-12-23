@@ -25,11 +25,13 @@ It also translates the source files that MTool exports, ready to load back into 
 |---|---|---|
 | Unity (Mono / IL2CPP) | BepInEx + XUnity.AutoTranslator, text from the data files pre-translated | Game font kept, missing glyphs filled |
 | RPG Maker MV / MZ | In-game plugin swaps text as it is drawn | Microsoft JhengHei for Chinese |
-| WOLF RPG Editor 2.2+ | Unpack, translate, write back | Microsoft JhengHei |
+| WOLF RPG Editor 2.2+ | Unpack, translate, write back | Game `.ttf` kept, missing glyphs added; otherwise Microsoft JhengHei |
 | Clickteam Fusion 2.5 | Rewrites the game exe | Microsoft JhengHei |
 | TyranoScript | Writes into the scenario scripts | Adds Microsoft JhengHei |
 | Pixel Game Maker MV | Writes into `project.json` | Microsoft JhengHei |
-| RPG Maker XP / VX / Ace, KiriKiri, Ren'Py, Godot | Export with MTool, translate here, load back into MTool | — |
+| RPG Maker VX Ace | Translation script inserted into the encrypted archive | Game font kept, missing glyphs in Microsoft JhengHei |
+| Godot 4 | `override.cfg` autoload swaps text through Godot's translations | Game font kept, system fallback |
+| RPG Maker XP / VX, KiriKiri, Ren'Py, Godot 3 | Export with MTool, translate here, load back into MTool | — |
 
 Per-engine details, backups and special cases: [docs/engines.md](docs/engines.md)
 
