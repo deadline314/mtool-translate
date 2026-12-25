@@ -1,5 +1,7 @@
 """打包與發行腳本裡不需要真的打包、上網的部分：版本號讀寫、發行前的防呆。"""
+import contextlib
 import os
+import shutil
 import tempfile
 import unittest
 from unittest import mock
@@ -45,6 +47,25 @@ def fake_git(released=(), **answers):
 
 
 class BumpTest(unittest.TestCase):
+    def test_user_files_survive_a_rebuild(self):
+        """打包會清空資料夾：設定與下載的套件要還在，失敗也一樣。"""
+        with tempfile.TemporaryDirectory() as d:
+            target = os.path.join(d, "App")
+            os.makedirs(os.path.join(target, "downloads"))
+            for f in ("settings.json", "App.exe", os.path.join("downloads", "a.zip")):
+                open(os.path.join(target, f), "w").close()
+            for fail in (False, True):
+                with contextlib.suppress(RuntimeError), build._user_files(target, "App"):
+                    self.assertEqual(os.listdir(target), ["App.exe"])
+                    shutil.rmtree(target)
+                    if fail:
+                        raise RuntimeError
+                    os.makedirs(target)
+                    open(os.path.join(target, "App.exe"), "w").close()
+                self.assertTrue(os.path.exists(os.path.join(target, "downloads", "a.zip")))
+                self.assertTrue(os.path.exists(os.path.join(target, "settings.json")))
+                self.assertFalse(os.path.exists(target + ".keep"))
+
     def test_bump_patch(self):
         self.assertEqual(build.bump_patch("1.0.0"), "1.0.1")
         self.assertEqual(build.bump_patch("1.2.9"), "1.2.10")
@@ -76,7 +97,7 @@ class GuardTest(unittest.TestCase):
         self.assertIn("對不上", str(cm.exception))
 
     def test_publish_requires_built_zip(self):
-        with mock.patch.object(build, "asset_path", lambda v: os.path.join(tempfile.gettempdir(), "沒有這個檔.zip")):
+        with mock.patch.object(build, "asset_path", lambda v, p: os.path.join(tempfile.gettempdir(), "沒有這個檔.zip")):
             with self.assertRaises(build.BuildError) as cm:
                 build.publish(f"v{build.read_version()}")
         self.assertIn("找不到要上傳的 zip", str(cm.exception))

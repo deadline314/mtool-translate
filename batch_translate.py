@@ -6,7 +6,7 @@
 
 - 第一輪：裝外掛、匯入遊戲資料夾裡 MTool 的譯文（很快，裝完就能玩）。第二輪：把還沒翻的翻完。--quick 只做第一輪。
 - 中斷了再跑一次會接著翻；執行中的遊戲會跳過。
-- 畫面只印進度與統計，細節寫在 logs/batch_translate.log。
+- 畫面印進度（每 10 秒一行）與統計，細節寫在 logs/batch_translate.log。
 """
 import argparse
 import logging
@@ -25,6 +25,8 @@ from translator import TranslatorError
 log = logging.getLogger("batch")
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAX_DEPTH = 3            # 解壓後常多包一兩層
+PROGRESS_EVERY = 10      # 秒
+SHOWN = ("階段 ", "共 ", "啟動本地模型", "使用 ", "名詞 ", "略過 ")      # 也印在畫面上的訊息；都不含遊戲文字
 
 
 def load_env(path=os.path.join(HERE, ".env")):
@@ -70,12 +72,33 @@ def running(game):
     return any(os.path.normcase(procwatch.exe_path(pid) or "").startswith(root) for pid in procwatch.list_pids())
 
 
+def say(message):
+    log.info(message)
+    if message.startswith(SHOWN):
+        print("  " + message, flush=True)
+
+
+def show_progress(job):
+    """翻譯中每隔幾秒印一行進度。"""
+    last = 0.0
+
+    def progress(p):
+        nonlocal last
+        now = time.monotonic()
+        if now - last >= PROGRESS_EVERY or p.done >= p.total:
+            last = now
+            left = f"，約剩 {p.eta / 60:.0f} 分鐘" if p.eta else ""
+            print(f"  {p.done:,} / {p.total:,} 行（{p.percent:.0f}%）{left}", flush=True)
+    job.on_progress = progress
+
+
 def run(found, settings_path, quick=False):
     """回傳失敗的遊戲數。"""
     bad = 0
 
-    def translate(lines, out_path, say, glossary=None):
-        return translate_with_fallback(load_settings(settings_path), lines, out_path, say, glossary=glossary, keep_local=True)
+    def translate(lines, out_path, on_log, glossary=None):
+        return translate_with_fallback(load_settings(settings_path), lines, out_path, on_log, on_start=show_progress,
+                                       glossary=glossary, keep_local=True)
 
     for full in (False,) if quick else (False, True):
         for i, g in enumerate(found, 1):
@@ -95,7 +118,9 @@ def run(found, settings_path, quick=False):
                 elif running(g):
                     msg = "跳過：遊戲開著"
                 else:
-                    msg = a.install(g, log=log.info, **({"translate": translate} if full else {}))
+                    if full:
+                        print(f"[翻譯 {i}/{len(found)}] {g.name[:30]}：開始", flush=True)
+                    msg = a.install(g, log=say if full else log.info, **({"translate": translate} if full else {}))
             except (games.InstallError, TranslatorError) as e:
                 bad += 1
                 log.error("%s: %s", g.root, e)

@@ -3,6 +3,7 @@
 架構：背景執行緒（翻譯伺服器、程序監看、安裝）只把事件丟進佇列，介面執行緒每 200ms 取出處理，
 所以任何背景工作都不會卡住視窗，也不會在背景執行緒碰到 Tk。
 """
+import functools
 import logging
 import os
 import queue
@@ -15,7 +16,8 @@ from dataclasses import dataclass, field
 from tkinter import filedialog, messagebox, ttk
 
 import games
-from game_server import DEFAULT_PORT, TranslationService, build_job, make_server, translate_with_fallback
+from batch_translate import find_all
+from game_server import DEFAULT_PORT, TranslationService, build_job, make_server, stop_local, translate_with_fallback
 from settings import load_settings, save_settings
 from translator import TranslatorError
 from runtime import resource_path
@@ -25,16 +27,22 @@ log = logging.getLogger(__name__)
 
 LOG_LINES = 400          # 記錄區最多保留幾行，避免長時間開著吃記憶體
 POLL_MS = 200
+IDLE = "目前沒有在翻譯"
+QUEUE_SHOWN = 5          # 排隊清單最多列幾款
 STATUS_TEXT = {
-    games.READY: ("翻譯中", "#1a7f37"),
+    games.READY: ("已翻好，可以玩", "#1a7f37"),
     games.NEEDS_RESTART: ("已裝好，重開遊戲後生效", "#9a6700"),
     games.NOT_INSTALLED: ("還沒安裝翻譯", "#9a6700"),
     games.UNSUPPORTED: ("不能自動翻譯", "#cf222e"),
     "waiting": ("關掉遊戲後自動翻譯", "#9a6700"),
+    "queued": ("排隊中", "#57606a"),
     "installing": ("安裝中…", "#0969da"),
     "error": ("安裝失敗", "#cf222e"),
 }
-GUIDE = """1. 開著這個視窗，直接開遊戲（雙擊遊戲的 exe 就好）。
+GUIDE = """0. 最簡單：按「加入遊戲…」選遊戲的資料夾，就會直接整款翻好，不用先開遊戲。
+   選「放很多款遊戲的資料夾」也可以，會一款一款翻。
+
+1. 或是開著這個視窗，直接開遊戲（雙擊遊戲的 exe 就好）。
 
 2. 翻譯中心會自動認出遊戲引擎：
    • Unity：自動裝好並把文字先翻好（幾分鐘），完成後重開遊戲就是中文。
@@ -59,6 +67,8 @@ class Entry:
     pids: set = field(default_factory=set)
     status: str = games.NOT_INSTALLED
     detail: str = ""
+    progress: str = ""        # 整批翻譯進行中：狀態欄改顯示這個
+    step: str = ""            # 翻到哪個階段（引擎用「階段 」開頭的訊息回報）
 
 
 class Hub:
@@ -74,6 +84,8 @@ class Hub:
         self.translator_app = None
         self.closing = False
         self.jobs, self.jobs_lock = set(), threading.Lock()  # 進行中的整批翻譯：關閉時要停下來存檔
+        self.todo, self.working = [], False      # 等著整款翻的 Entry（用 jobs_lock 保護）；一次只翻一款
+        self.current = None       # 正在整款翻的 Entry
         self._build()
         self._poll()
         threading.Thread(target=self._start_service, name="service-start", daemon=True).start()
@@ -85,8 +97,8 @@ class Hub:
     def _build(self):
         r = self.root
         r.title(f"遊戲翻譯中心（127.0.0.1:{self.port}）")
-        r.geometry("860x640")
-        r.minsize(640, 480)
+        r.geometry("860x740")
+        r.minsize(640, 600)
         r.protocol("WM_DELETE_WINDOW", self.close)
         main = ttk.Frame(r, padding=10)
         main.pack(fill="both", expand=True)
@@ -106,6 +118,17 @@ class Hub:
         self.stats_lbl = ttk.Label(main, text="", foreground="#57606a")
         self.stats_lbl.pack(fill="x", pady=(4, 8))
 
+        prog = ttk.LabelFrame(main, text="翻譯進度", padding=6)
+        prog.pack(fill="x", pady=(0, 8))
+        self.step_lbl = ttk.Label(prog, text=IDLE, font=("Microsoft JhengHei", 10, "bold"))
+        self.step_lbl.pack(fill="x")
+        self.bar = ttk.Progressbar(prog, maximum=100)
+        self.bar.pack(fill="x", pady=4)
+        self.bar_lbl = ttk.Label(prog, text="")
+        self.bar_lbl.pack(fill="x")
+        self.queue_lbl = ttk.Label(prog, text="", foreground="#57606a", wraplength=800, justify="left")
+        self.queue_lbl.pack(fill="x")
+
         box = ttk.LabelFrame(main, text="偵測到的遊戲", padding=6)
         box.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(box, columns=("engine", "status"), height=6, selectmode="browse")
@@ -119,10 +142,12 @@ class Hub:
             self.tree.tag_configure(st, foreground=color)
         self.tree.pack(fill="both", expand=True)
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._show_detail())
-        self.detail_lbl = ttk.Label(box, text="開遊戲後會出現在這裡。", wraplength=800, justify="left")
+        self.detail_lbl = ttk.Label(box, text="按「加入遊戲…」選遊戲資料夾，或直接開遊戲。", wraplength=800, justify="left")
         self.detail_lbl.pack(fill="x", pady=(6, 4))
         btns = ttk.Frame(box)
         btns.pack(fill="x")
+        self.add_btn = tip(ttk.Button(btns, text="加入遊戲…", command=self._add_games),
+                           "選遊戲的資料夾，直接裝翻譯並整款翻好（不用先開遊戲）")
         self.install_btn = tip(ttk.Button(btns, text="安裝翻譯", command=self._install_selected),
                                "裝好後要重開遊戲才生效")
         self.restart_btn = tip(ttk.Button(btns, text="重開遊戲", command=self._restart_selected),
@@ -130,7 +155,7 @@ class Hub:
         self.folder_btn = tip(ttk.Button(btns, text="開啟資料夾", command=self._open_folder), "遊戲所在資料夾")
         self.uninstall_btn = tip(ttk.Button(btns, text="還原原版", command=self._uninstall_selected),
                                  "移除翻譯、恢復原本的遊戲檔；譯文保留，重裝不用重翻")
-        for b in (self.install_btn, self.restart_btn, self.folder_btn, self.uninstall_btn):
+        for b in (self.add_btn, self.install_btn, self.restart_btn, self.folder_btn, self.uninstall_btn):
             b.pack(side="left", padx=(0, 6))
         self.auto_var = tk.BooleanVar(value=self.s["auto_install"])
         tip(ttk.Checkbutton(btns, text="自動安裝翻譯", variable=self.auto_var, command=self._save_prefs),
@@ -155,7 +180,7 @@ class Hub:
         self.log_text.pack(fill="both", expand=True)
 
         self.hint_lbl = ttk.Label(main, text="", foreground="#0969da")
-        self.hint_lbl.pack(fill="x", pady=(6, 0))
+        self.hint_lbl.pack(side="bottom", fill="x", pady=(6, 0), before=box)     # 先占位置：視窗矮時不會被記錄區擠掉
         self._update_buttons()
 
     def _show_guide(self):
@@ -208,7 +233,7 @@ class Hub:
         else:
             self.service_lbl.configure(text=f"{name}（運作中）", foreground="#1a7f37")
             if not self.entries:
-                self._hint("開著這個視窗，直接開遊戲。")
+                self._hint("按「加入遊戲…」選遊戲資料夾，或開著這個視窗直接開遊戲。")
 
     def _on_game_start(self, pid, exe, game):
         e = self.entries.get(game.root)
@@ -217,7 +242,7 @@ class Hub:
             self.tree.insert("", 0, iid=game.root, text=game.name, values=(game.engine, ""))
         e.exe, e.game = exe, game
         e.pids.add(pid)
-        if e.status not in (games.NEEDS_RESTART, "installing", "waiting"):
+        if e.status not in (games.NEEDS_RESTART, "queued", "installing", "waiting"):
             e.status, e.detail = games.status_of(game)
         self._log(f"偵測到遊戲：{game.name}（{game.engine}）")
         if e.status == games.NOT_INSTALLED and self.auto_var.get():
@@ -232,6 +257,41 @@ class Hub:
             self._toast(f"{game.name}：不能自動翻譯", e.detail)
         self._refresh(e, select=True)
 
+    def _add_games(self):
+        d = filedialog.askdirectory(parent=self.root, title="選遊戲的資料夾（或放很多款遊戲的資料夾）")
+        if d:
+            self._hint("正在找遊戲…")
+            threading.Thread(target=self._find_games, args=(os.path.normpath(d),), name="find", daemon=True).start()
+
+    def _find_games(self, folder):
+        try:
+            found = [(g, *games.status_of(g)) for g in find_all([folder])]
+        except Exception as ex:
+            log.exception("find games failed: %s", folder)
+            self.q.put(("log", f"找遊戲時出錯：{type(ex).__name__}: {ex}"))
+            found = []
+        self.q.put(("found", folder, found))
+
+    def _on_found(self, folder, found):
+        if not found:
+            self._hint("")
+            messagebox.showinfo("加入遊戲", f"這個資料夾裡沒有認得出引擎的遊戲：\n{folder}", parent=self.root)
+            return
+        todo = [g for g, st, _ in found if st == games.NOT_INSTALLED]
+        go = len(todo) < 2 or messagebox.askyesno("加入遊戲", f"找到 {len(found)} 款遊戲，其中 {len(todo)} 款還沒翻。\n"
+                                                  "要現在一款一款翻好嗎？（按「否」只加到列表）", parent=self.root)
+        for game, status, detail in found:
+            e = self.entries.get(game.root)
+            if not e:
+                e = self.entries[game.root] = Entry(game, status=status, detail=detail)
+                self.tree.insert("", "end", iid=game.root, text=game.name, values=(game.engine, ""))
+            if go and e.status in (games.NOT_INSTALLED, "error"):
+                if e.pids and not game.adapter.install_while_running:
+                    e.status, e.detail = "waiting", "遊戲開著時改不了遊戲檔：關掉遊戲後會自動翻譯整個遊戲。"
+                else:
+                    self._install(e)
+            self._refresh(e, select=True)
+
     def _on_game_exit(self, pid, game):
         e = self.entries.get(game.root)
         if not e:
@@ -245,8 +305,62 @@ class Hub:
                 self._install(e)
         self._refresh(e)
 
+    def _on_stage(self, root_dir, status, detail):
+        e = self.entries[root_dir]
+        e.status, e.detail = status, detail
+        self._log(f"  {e.game.name}：{detail}")
+        if status == "installing":
+            self.current = e
+        elif status == "waiting" and not e.pids:      # 事件排隊時遊戲剛好關了
+            self._install(e)
+        self._show_work()
+        self._refresh(e)
+
+    def _on_step(self, root_dir, step):
+        self.entries[root_dir].step = step
+        self._show_work()
+
+    def _on_busy(self, root_dir, text):
+        """沒有百分比的工作（載入模型、寫檔）：進度條來回跑表示還活著。"""
+        e = self.entries[root_dir]
+        self.bar.configure(mode="indeterminate")
+        self.bar.start(15)
+        e.progress = "準備翻譯中…"
+        self.bar_lbl.configure(text=text)
+        self._refresh(e)
+
+    def _on_progress(self, root_dir, done, total, eta):
+        e = self.entries[root_dir]
+        pct = done / total * 100 if total else 100
+        self.bar.stop()
+        self.bar.configure(mode="determinate", value=pct)
+        left = f"，約剩 {eta / 60:.0f} 分鐘" if eta and eta >= 60 else ""
+        e.progress = f"翻譯中 {pct:.0f}%"
+        self.bar_lbl.configure(text=f"{done:,} / {total:,} 行（{pct:.0f}%）{left}")
+        self._refresh(e)
+
+    def _show_work(self, idle=IDLE):
+        """上方的「翻譯進度」：正在翻哪款、哪個階段，後面排了哪些。"""
+        e = self.current
+        self.step_lbl.configure(text=f"正在翻：{e.game.name[:30]}　{e.step}" if e else idle)
+        with self.jobs_lock:
+            names = [t.game.name[:30] for t in self.todo]
+        more = f"　…還有 {len(names) - QUEUE_SHOWN} 款" if len(names) > QUEUE_SHOWN else ""
+        text = "　".join(f"{i}. {n}" for i, n in enumerate(names[:QUEUE_SHOWN], 1))
+        self.queue_lbl.configure(text=f"排隊中（{len(names)} 款）：{text}{more}" if names else "")
+
+    def _end_work(self, e, result):
+        if e is not self.current:
+            return
+        self.current, e.progress, e.step = None, "", ""
+        self.bar.stop()
+        self.bar.configure(mode="determinate", value=0)
+        self.bar_lbl.configure(text="")
+        self._show_work(f"{IDLE}（上一款：{e.game.name[:30]}，{result}）")
+
     def _on_installed(self, root_dir, msg, error):
         e = self.entries[root_dir]
+        self._end_work(e, "失敗" if error else "已翻好")
         if error:
             e.status, e.detail = "error", error
             self._log(f"  安裝失敗：{error}")
@@ -263,7 +377,7 @@ class Hub:
     # ================================================================ 遊戲列表
 
     def _refresh(self, e, select=False):
-        label, _ = STATUS_TEXT[e.status]
+        label = e.progress or STATUS_TEXT[e.status][0]
         running = "（執行中）" if e.pids else ""
         self.tree.item(e.game.root, values=(e.game.engine, label + running), tags=(e.status,))
         if select:
@@ -284,6 +398,7 @@ class Hub:
                         games.NOT_INSTALLED: "下一步：按「安裝翻譯」，裝好後重開遊戲。",
                         games.UNSUPPORTED: "這款不能自動翻譯，詳細原因在上面。",
                         "waiting": "關掉遊戲後會自動開始翻譯。",
+                        "queued": "排隊中：前一款翻完會自動開始。",
                         "installing": "安裝中，第一次要下載套件會比較久…",
                         "error": "安裝失敗，原因在上面；修正後可以再按「安裝翻譯」。"}[e.status])
         self._update_buttons()
@@ -293,39 +408,71 @@ class Hub:
         locked = bool(e) and bool(e.pids) and not e.game.adapter.install_while_running  # 遊戲開著改不了檔
         can_install = bool(e) and e.status in (games.NOT_INSTALLED, "error") and not locked
         self.install_btn.configure(state="normal" if can_install else "disabled")
-        can_undo = bool(e) and e.status != "installing" and not locked and e.game.adapter.can_uninstall(e.game)
+        can_undo = bool(e) and e.status not in ("queued", "installing") and not locked and e.game.adapter.can_uninstall(e.game)
         self.uninstall_btn.configure(state="normal" if can_undo else "disabled")
         self.restart_btn.configure(state="normal" if e and e.exe else "disabled")
         self.folder_btn.configure(state="normal" if e else "disabled")
 
     def _install(self, e):
-        e.status, e.detail = "installing", "安裝中…"
         self._log(f"  自動安裝翻譯：{e.game.name}")
+        if not e.game.adapter.needs_translator:
+            e.status, e.detail = "installing", "安裝中…"
+            threading.Thread(target=self._run_install, args=(e,), name="install", daemon=True).start()
+            return
+        e.status, e.detail = "queued", "排隊中：前一款翻完會自動開始。"
+        with self.jobs_lock:
+            self.todo.append(e)
+            start, self.working = not self.working, True
+        if start:
+            threading.Thread(target=self._work, name="install", daemon=True).start()
+        self._show_work()
+
+    def _work(self):
+        """背景執行緒：照加入的順序一款一款翻；全部翻完才關本地模型，中間不用重新載入。"""
+        while True:
+            with self.jobs_lock:
+                e = self.todo.pop(0) if self.todo and not self.closing else None
+            if e is None:
+                stop_local()
+                with self.jobs_lock:
+                    if self.closing or not self.todo:      # 關模型時又有人加入：回去繼續
+                        self.working = False
+                        return
+                continue
+            if e.pids and not e.game.adapter.install_while_running:      # 排隊時把遊戲打開了
+                self.q.put(("stage", e.game.root, "waiting", "遊戲開著時改不了遊戲檔：關掉遊戲後會自動翻譯整個遊戲。"))
+                continue
+            self.q.put(("stage", e.game.root, "installing", "開始翻譯"))
+            self._run_install(e, translate=functools.partial(self._bulk_translate, e.game.root))
+
+    def _run_install(self, e, **extra):
         q, game = self.q, e.game
 
-        def work():
-            say = lambda m: q.put(("log", "  " + m))  # noqa: E731
-            extra = {"translate": self._bulk_translate} if game.adapter.needs_translator else {}
-            try:
-                msg, err = game.adapter.install(game, log=say, **extra), None
-            except (games.InstallError, TranslatorError) as ex:
-                msg, err = "", str(ex)
-            except Exception as ex:  # 沒預料到的錯誤：記錄完整原因，介面顯示一行
-                log.exception("install failed: %s", game.root)
-                msg, err = "", f"程式錯誤：{type(ex).__name__}: {ex}（詳情在 logs/mtool-translate.log）"
-            q.put(("installed", game.root, msg, err))
+        def say(m):
+            q.put(("log", "  " + m))
+            if m.startswith("階段 "):
+                q.put(("step", game.root, m))
+        try:
+            msg, err = game.adapter.install(game, log=say, **extra), None
+        except (games.InstallError, TranslatorError) as ex:
+            msg, err = "", str(ex)
+        except Exception as ex:  # 沒預料到的錯誤：記錄完整原因，介面顯示一行
+            log.exception("install failed: %s", game.root)
+            msg, err = "", f"程式錯誤：{type(ex).__name__}: {ex}（詳情在 logs/mtool-translate.log）"
+        q.put(("installed", game.root, msg, err))
 
-        threading.Thread(target=work, name="install", daemon=True).start()
-
-    def _bulk_translate(self, lines, out_path, say, glossary=None):
+    def _bulk_translate(self, root_dir, lines, out_path, say, glossary=None):
         """整批翻譯（背景執行緒呼叫）：免費服務優先接力、最後本地模型；每 5 秒回報一次進度。關翻譯中心時會停下來並存檔。"""
         last = [0.0]
+        self.q.put(("busy", root_dir, "準備翻譯服務中，第一次載入本地模型可能要幾分鐘"))
 
         def progress(p):
             now = time.monotonic()
+            self.q.put(("progress", root_dir, p.done, p.total, p.eta))
             if now - last[0] >= 5 or p.done >= p.total:
                 last[0] = now
-                say(f"翻譯中：{p.done:,} / {p.total:,} 行（{p.percent:.0f}%）")
+                left = f"，約剩 {p.eta / 60:.0f} 分鐘" if p.eta else ""
+                say(f"翻譯中：{p.done:,} / {p.total:,} 行（{p.percent:.0f}%）{left}")
 
         def start(job):
             job.on_progress = progress
@@ -337,7 +484,11 @@ class Hub:
         def end(job):
             with self.jobs_lock:
                 self.jobs.discard(job)
-        return translate_with_fallback(load_settings(self.settings_path), lines, out_path, say, start, end, glossary)
+        try:
+            return translate_with_fallback(load_settings(self.settings_path), lines, out_path, say, start, end, glossary,
+                                           keep_local=True)
+        finally:
+            self.q.put(("busy", root_dir, "整理譯文、寫進遊戲檔中"))
 
     def _uninstall_selected(self):
         e = self._selected()
@@ -479,7 +630,12 @@ class Hub:
     def _start_service(self):
         q = self.q
         try:
-            job, name = build_job(load_settings(self.settings_path), lambda m: q.put(("log", m)))
+            s = load_settings(self.settings_path)
+            if s["local_only"] and not self.service:
+                # 即時翻譯會送到線上服務：只用本地模型時不開，遊戲裡沒預翻到的句子顯示原文
+                q.put(("service", "只用本地模型，不連線上服務", ""))
+                return
+            job, name = build_job(s, lambda m: q.put(("log", m)))
             if self.service:
                 self.service.set_job(job, name)
             else:

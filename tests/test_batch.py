@@ -8,6 +8,7 @@ from unittest import mock
 import batch_translate
 from games import rpgmaker
 from tests.test_games import PLUGINS_JS, touch
+from translator.pipeline import Progress
 
 
 class BatchTest(unittest.TestCase):
@@ -40,6 +41,18 @@ class BatchTest(unittest.TestCase):
         self.assertEqual(bad, 1)
         self.assertEqual(done, [(found[0].root, False), (found[1].root, False), (found[1].root, True)])  # 先裝、再翻
         self.assertIn("程式錯誤：RuntimeError", out.getvalue())
+
+    def test_progress_is_printed_but_game_text_is_not(self):
+        job, out = mock.Mock(), io.StringIO()
+        with contextlib.redirect_stdout(out):
+            batch_translate.show_progress(job)
+            for done in (1, 2, 200):        # 第 2 次太快，不印；全部完成一定印
+                job.on_progress(Progress("翻譯", done, 200, eta=120.0))
+            batch_translate.say("共 200 行文字")
+            batch_translate.say("翻譯失敗，保留原文：こんにちは")
+        self.assertEqual(len(out.getvalue().splitlines()), 3)
+        self.assertIn("1 / 200 行（0%），約剩 2 分鐘", out.getvalue())
+        self.assertNotIn("こんにちは", out.getvalue())
 
 
 if __name__ == "__main__":

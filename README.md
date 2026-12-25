@@ -38,10 +38,10 @@ Per-engine details, backups and special cases: [docs/engines.md](docs/engines.md
 
 ## Quick start
 
-1. Download `MToolTranslator-v<version>-windows.zip` from [Releases](https://github.com/deadline314/mtool-translate/releases) and unzip it.
-2. Open `MTool翻譯器\MTool翻譯器.exe` and click "遊戲翻譯中心" (Game Translation Center).
+1. Download `TranslationCenter-v<version>-windows.zip` from [Releases](https://github.com/deadline314/mtool-translate/releases) and unzip it. (Only translating MTool exports? Take `MToolTranslator-v<version>-windows.zip`.)
+2. Open `翻譯中心\翻譯中心.exe` (Game Translation Center).
 3. The first time, choose the local model **Sakura-GalTransl 7B** under "選擇翻譯服務" (Choose service). It downloads automatically (about 4.3 GB).
-4. Double-click any game's exe. The center recognizes the engine, installs the translation and translates the whole game. **Restart the game and it is in Chinese.**
+4. Double-click any game's exe. The center recognizes the engine, installs the translation and translates the whole game. **Restart the game and it is in Chinese.** Or click 加入遊戲… (Add game) and pick a folder to translate it without opening the game first.
 
 Settings and logs live next to the exe, so the folder is portable. To update, unzip the new release over the old folder; your settings are kept.
 
@@ -49,7 +49,7 @@ Settings and logs live next to the exe, so the folder is portable. To update, un
 
 | To do this | Run |
 |---|---|
-| Open the translation center | `MTool翻譯器.exe --serve` (or a self-built `翻譯中心.exe`, see [development.md](docs/development.md)) |
+| Open the translation center | `翻譯中心.exe` (or `MTool翻譯器.exe --serve`) |
 | Translate an MTool export | Drag `ManualTransFile.json` onto `MTool翻譯器.exe` |
 | Translate every game in a folder | `python batch_translate.py D:\Games` |
 | Only install and import existing MTool translations (fast) | `python batch_translate.py --quick D:\Games` |

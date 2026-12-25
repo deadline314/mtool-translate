@@ -38,10 +38,10 @@
 
 ## 快速开始
 
-1. 到 [Releases](https://github.com/deadline314/mtool-translate/releases) 下载 `MToolTranslator-v<版本>-windows.zip`，解压。
-2. 打开 `MTool翻譯器\MTool翻譯器.exe`，按「游戏翻译中心」。
+1. 到 [Releases](https://github.com/deadline314/mtool-translate/releases) 下载 `TranslationCenter-v<版本>-windows.zip`，解压。（只翻 MTool 导出文件的话，下载 `MToolTranslator-v<版本>-windows.zip`。）
+2. 打开 `翻譯中心\翻譯中心.exe`。
 3. 第一次在「选择翻译服务」选 **本地模型 Sakura-GalTransl 7B**，会自动下载（约 4.3 GB）。
-4. 双击任何游戏的 exe。翻译中心认出引擎后自动装好翻译、整款翻完，**重开游戏就是中文**。
+4. 双击任何游戏的 exe。翻译中心认出引擎后自动装好翻译、整款翻完，**重开游戏就是中文**。或按「加入遊戲…」选文件夹，不用先开游戏就能直接翻。
 
 设置与记录存在 exe 旁边，整个文件夹带着走就好；更新版本时把新的 zip 解压覆盖旧文件夹，设置会保留。
 
@@ -49,7 +49,7 @@
 
 | 想做的事 | 指令 |
 |---|---|
-| 开翻译中心 | `MTool翻譯器.exe --serve`（或自己打包的 `翻譯中心.exe`，见 [development.md](docs/development.zh-CN.md)） |
+| 开翻译中心 | `翻譯中心.exe`（或 `MTool翻譯器.exe --serve`） |
 | 翻 MTool 导出的原文档 | 把 `ManualTransFile.json` 拖到 `MTool翻譯器.exe` 上 |
 | 一次翻好整个文件夹的游戏 | `python batch_translate.py D:\Games` |
 | 只装插件、导入现成的 MTool 译文（很快） | `python batch_translate.py --quick D:\Games` |

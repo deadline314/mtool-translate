@@ -40,9 +40,9 @@ python app.py --self-check    # 自我檢查，結果寫到 self-check.txt
 
 1. 檢查 git 狀態：要在 main、沒有未 commit 的修改、沒有落後遠端、版本沒發行過。
 2. 把版本號改好並 commit。
-3. 跑全部檢查並打包。
+3. 跑全部檢查並打包兩個程式（`dist` 裡你的設定與下載會保留）。
 4. 推 commit、打 tag（例如 `v1.0.1`）並推上去。
-5. 把 zip 上傳到 GitHub Release（需要 [GitHub CLI](https://cli.github.com/) 並 `gh auth login`）。
+5. 把兩個 zip 上傳到 GitHub Release（需要 [GitHub CLI](https://cli.github.com/) 並 `gh auth login`）。
 
 - 打包失敗時，改好的版本號只留在本機；修正後再執行一次會接著發行同一個版本，不會跳號。
 - 推 tag 後 GitHub Actions 也會自動打包上傳；本機與 Actions 走同一套步驟，Release 已存在時覆蓋同名附件。

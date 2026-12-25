@@ -40,9 +40,9 @@ A build installs the packaging tools, runs every automated check, packages, then
 
 1. Checks git: on main, nothing uncommitted, not behind the remote, version not yet released.
 2. Sets the version number and commits it.
-3. Runs every check and builds.
+3. Runs every check and builds both programs (your settings and downloads in `dist` are kept).
 4. Pushes the commit, tags it (for example `v1.0.1`) and pushes the tag.
-5. Uploads the zip to the GitHub release (needs [GitHub CLI](https://cli.github.com/) and `gh auth login`).
+5. Uploads both zips to the GitHub release (needs [GitHub CLI](https://cli.github.com/) and `gh auth login`).
 
 - If the build fails, the new version number stays local. Fix the problem and run it again: the same version is released, with no skipped numbers.
 - Pushing a tag also makes GitHub Actions build and upload. Local and Actions builds follow the same steps; an existing release gets its assets replaced.

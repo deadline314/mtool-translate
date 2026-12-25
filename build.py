@@ -15,6 +15,7 @@
 推 tag 也會觸發 GitHub Actions 做同樣的事；兩邊誰先完成都沒關係，Release 已存在時會覆蓋同名附件。
 """
 import argparse
+import contextlib
 import os
 import re
 import shutil
@@ -23,8 +24,9 @@ import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 NAME = "MTool翻譯器"
+RELEASE_NAME = "翻譯中心"       # Release 標題
 ASSET_PREFIX = "MToolTranslator"  # Release 附件用英文檔名，避免 GitHub 改掉中文檔名
-# --app：打包哪個首頁 → (程式名稱, 入口, zip 檔名開頭)。release / publish 只發行 translator。
+# --app：打包哪個首頁 → (程式名稱, 入口, zip 檔名開頭)。release / publish 兩個都發行。
 APPS = {
     "translator": (NAME, "app.py", ASSET_PREFIX),
     "center": ("翻譯中心", "center.py", "TranslationCenter"),
@@ -82,7 +84,43 @@ def _remove(path):
         raise BuildError(f"無法刪除舊的打包結果（{path}），請先關閉正在執行的翻譯器再打包：{e}")
 
 
+@contextlib.contextmanager
+def _user_files(target, name):
+    """打包會清空程式資料夾：把使用者的設定、記錄、下載的套件先移開，打包好（或失敗）後放回去；也不會進到 zip。"""
+    keep = target + ".keep"
+    names = [n for n in os.listdir(target) if n not in ("_internal", name + ".exe")] if os.path.isdir(target) else []
+    if names:
+        if os.path.exists(keep):
+            raise BuildError(f"上次打包中斷，使用者檔案還在 {keep}，請先搬回 {target}")
+        os.makedirs(keep)
+        for n in names:
+            shutil.move(os.path.join(target, n), os.path.join(keep, n))
+    try:
+        yield
+    finally:
+        if names:
+            os.makedirs(target, exist_ok=True)
+            for n in names:
+                dest = os.path.join(target, n)
+                if os.path.exists(dest):
+                    _remove(dest)
+                shutil.move(os.path.join(keep, n), dest)
+            os.rmdir(keep)
+
+
 def build(onefile=False, skip_tests=False, app="translator"):
+    """打包一個程式；使用者放在程式資料夾裡的檔案會保留。回傳見 _build。"""
+    name = APPS[app][0]
+    with _user_files(os.path.join(DIST, name), name):
+        return _build(onefile, skip_tests, app)
+
+
+def build_all(skip_tests=False):
+    for i, app in enumerate(APPS):
+        build(skip_tests=skip_tests or i > 0, app=app)      # 檢查跑一次就夠
+
+
+def _build(onefile=False, skip_tests=False, app="translator"):
     """打包並驗證。資料夾版另外產生發行用 zip。回傳 zip 路徑（單一 exe 版回傳 exe 路徑）。"""
     name, entry, prefix = APPS[app]
     version = read_version()
@@ -143,20 +181,21 @@ def publish(tag):
     version = read_version()
     if tag != f"v{version}":
         raise BuildError(f"tag {tag} 跟程式版本 {version} 對不上；請先把版本號改成 {tag.lstrip('v')}")
-    zip_path = asset_path(version)
-    if not os.path.exists(zip_path):
-        raise BuildError(f"找不到要上傳的 zip：{zip_path}，請先執行 python build.py")
+    zips = [asset_path(version, prefix) for _, _, prefix in APPS.values()]
+    for zip_path in zips:
+        if not os.path.exists(zip_path):
+            raise BuildError(f"找不到要上傳的 zip：{zip_path}，請先執行 python build.py --app all")
     if not gh_ready():
         raise BuildError("找不到 gh 或尚未登入（gh auth login），無法上傳 Release")
     exists = subprocess.run(["gh", "release", "view", tag], cwd=ROOT, capture_output=True).returncode == 0
     if not exists:
-        created = run(["gh", "release", "create", tag, zip_path, "--title", f"{NAME} {tag}",
+        created = run(["gh", "release", "create", tag, *zips, "--title", f"{RELEASE_NAME} {tag}",
                        "--generate-notes", "--verify-tag"], check=False)
         if created == 0:
             print(f"已建立 Release {tag}")
             return
         print("建立 Release 失敗，可能另一邊剛建立好，改用上傳附件")
-    run(["gh", "release", "upload", tag, zip_path, "--clobber"])
+    run(["gh", "release", "upload", tag, *zips, "--clobber"])
     print(f"已上傳附件到 Release {tag}")
 
 
@@ -218,7 +257,7 @@ def release(new_version=None, dry_run=False, skip_tests=False):
               "也可以之後安裝 gh、登入後執行 python build.py publish --tag " + tag)
 
     if dry_run:
-        build(skip_tests=skip_tests)
+        build_all(skip_tests)
         print(f"\n[演練] 檢查與打包都通過。正式執行時會："
               f"{f'把版本號從 {current} 改成 {version} 並 commit、' if version != current else ''}"
               f"推 main、建立並推送 tag {tag}、"
@@ -233,7 +272,7 @@ def release(new_version=None, dry_run=False, skip_tests=False):
 
     # 3. 打包與驗證
     try:
-        build(skip_tests=skip_tests)
+        build_all(skip_tests)
     except BuildError:
         if version != current:
             print(f"打包失敗。版本號 {version} 的 commit 還在本機、尚未推送；修正問題後重新執行 "
@@ -242,7 +281,7 @@ def release(new_version=None, dry_run=False, skip_tests=False):
 
     # 4. 推 commit 與 tag，上傳 Release
     run(["git", "push", "origin", "main"])
-    run(["git", "tag", "-a", tag, "-m", f"{NAME} {tag}"])
+    run(["git", "tag", "-a", tag, "-m", f"{RELEASE_NAME} {tag}"])
     run(["git", "push", "origin", tag])
     if can_publish:
         publish(tag)
@@ -255,8 +294,8 @@ def main():
     ap.add_argument("command", nargs="?", default="build", choices=["build", "release", "publish"],
                     help="build：打包（預設）；release：本機完整發行；publish：上傳已打包的 zip")
     ap.add_argument("--onefile", action="store_true", help="打包成單一 exe（啟動較慢）")
-    ap.add_argument("--app", default="translator", choices=list(APPS),
-                    help="build：translator＝MTool翻譯器（預設）；center＝翻譯中心（開啟就是遊戲翻譯中心）")
+    ap.add_argument("--app", default="translator", choices=[*APPS, "all"],
+                    help="build：translator＝MTool翻譯器（預設）；center＝翻譯中心（開啟就是遊戲翻譯中心）；all＝兩個都打包")
     ap.add_argument("--skip-tests", action="store_true", help="不先跑自動化檢查（不建議）")
     ap.add_argument("--version", help="release：指定要發行的版本（例如 1.2.0）；不指定時自動把修訂版號 +1")
     ap.add_argument("--dry-run", action="store_true", help="release：只檢查與打包，不 commit、不打 tag、不上傳")
@@ -269,6 +308,8 @@ def main():
             if not args.tag:
                 raise BuildError("請用 --tag 指定要上傳到哪個 Release，例如 --tag v1.2.0")
             publish(args.tag)
+        elif args.app == "all":
+            build_all(args.skip_tests)
         else:
             build(args.onefile, args.skip_tests, args.app)
     except BuildError as e:

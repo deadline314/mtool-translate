@@ -4,6 +4,7 @@ import logging
 import os
 import shutil
 import tempfile
+import threading
 import time
 import tkinter as tk
 import unittest
@@ -12,6 +13,7 @@ from unittest import mock
 import games
 import hub
 from tests.test_games import fake_rpgmaker
+from translator.pipeline import Progress
 
 logging.disable(logging.CRITICAL)
 
@@ -87,12 +89,92 @@ class HubTest(unittest.TestCase):
             self.assertEqual(str(self.hub.install_btn.cget("state")), "disabled")
             self.hub.q.put(("game_exit", 9, game))
             self.wait(lambda: calls)                           # 關掉後自動安裝，並拿到整批翻譯功能
-            self.assertEqual(calls[0], self.hub._bulk_translate)
+            self.assertEqual(calls[0].func, self.hub._bulk_translate)
             self.wait(lambda: e.status != "installing")
             self.assertEqual(str(self.hub.uninstall_btn.cget("state")), "normal")
             with mock.patch.object(hub.messagebox, "askyesno", lambda *a, **k: True):
                 self.hub._uninstall_selected()
             self.wait(lambda: "已還原" in self.hub.log_text.get("1.0", "end"))
+
+    def test_added_folder_is_translated_without_opening_the_game(self):
+        """選資料夾就翻；兩款同時加入時一次只處理一款，另一款顯示排隊中。"""
+        for n in ("A", "B"):
+            fake_rpgmaker(os.path.join(self.d, "many", n))
+        active, most, calls, seen = [0], [0], [], set()
+
+        def finished():
+            states = [self.hub.tree.set(i, "status") for i in self.hub.entries]
+            seen.add((tuple(sorted(states)), self.hub.step_lbl.cget("text"), self.hub.queue_lbl.cget("text")))
+            return len(calls) == 2 and all(e.status == games.READY for e in self.hub.entries.values())
+
+        def translate(*a, **k):
+            active[0] += 1
+            most[0] = max(most[0], active[0])
+            time.sleep(0.5)
+            active[0] -= 1
+            return {}
+
+        def install(adapter, game, log=print, translate=None):
+            log("階段 2/4：翻整款文字")
+            translate(["x"], "out", log)
+            calls.append(game.root)
+            return "完成"
+        with mock.patch.object(hub, "translate_with_fallback", translate), \
+                mock.patch.object(hub, "stop_local") as stop, \
+                mock.patch.object(hub.messagebox, "askyesno", return_value=True) as ask, \
+                mock.patch.object(hub.filedialog, "askdirectory", return_value=os.path.join(self.d, "many")), \
+                mock.patch("games.rpgmaker.RPGMakerAdapter.install", install):
+            self.hub.add_btn.invoke()
+            self.wait(finished)
+            self.wait(lambda: not self.hub.working)
+        self.assertEqual(ask.call_count, 1)
+        self.assertEqual(most[0], 1)
+        self.assertEqual([os.path.basename(c) for c in calls], ["A", "B"])
+        self.assertEqual(stop.call_count, 1)            # 兩款都翻完才關本地模型
+        self.assertIn((tuple(sorted(["準備翻譯中…", "排隊中"])), "正在翻：A　階段 2/4：翻整款文字", "排隊中（1 款）：1. B"), seen)
+        self.assertEqual(self.hub.queue_lbl.cget("text"), "")
+        self.assertEqual({self.hub.tree.set(i, "status") for i in self.hub.entries}, {"已翻好，可以玩"})
+
+    def test_progress_bar_follows_the_bulk_translation(self):
+        exe, _ = fake_rpgmaker(os.path.join(self.d, "Bar"))
+        game = games.find_game(exe)
+        step = {n: threading.Event() for n in ("loaded", "done")}
+
+        def translate(settings, lines, out, say, start, end, glossary, keep_local):
+            step["loaded"].wait(5)
+            job = mock.Mock()
+            start(job)
+            job.on_progress(Progress("翻譯", 50, 200, eta=600.0))
+            step["done"].wait(5)
+            end(job)
+
+        def install(adapter, g, log=print, translate=None):
+            translate(["x"], "out", log)
+            return "完成"
+        status = lambda: self.hub.tree.set(game.root, "status")  # noqa: E731
+        with mock.patch.object(hub, "translate_with_fallback", translate), \
+                mock.patch("games.rpgmaker.RPGMakerAdapter.install", install):
+            self.hub.q.put(("found", self.d, [(game, games.NOT_INSTALLED, "")]))
+            self.wait(lambda: game.root in self.hub.entries and status() == "準備翻譯中…")
+            self.assertEqual(str(self.hub.bar.cget("mode")), "indeterminate")
+            step["loaded"].set()
+            self.wait(lambda: status() == "翻譯中 25%")
+            self.assertEqual(float(self.hub.bar.cget("value")), 25)
+            self.assertIn("50 / 200 行（25%），約剩 10 分鐘", self.hub.bar_lbl.cget("text"))
+            step["done"].set()
+            self.wait(lambda: self.hub.entries[game.root].status == games.READY)
+        self.assertEqual(float(self.hub.bar.cget("value")), 0)
+        self.assertEqual(self.hub.step_lbl.cget("text"), "目前沒有在翻譯（上一款：Bar，已翻好）")
+
+    def test_local_only_never_starts_the_online_service(self):
+        with open(self.settings_path, "w", encoding="utf-8") as f:
+            json.dump({"local_only": True, "local_model": "sakura-7b"}, f)
+        self.wait(lambda: "運作中" in self.hub.service_lbl.cget("text"))      # setUp 的啟動訊息先處理完，才不會蓋掉後面的
+        self.hub.service = None
+        with mock.patch.object(hub, "build_job", side_effect=AssertionError("不該連線上服務")):
+            self.hub._start_service()
+            self.wait(lambda: "只用本地模型" in self.hub.service_lbl.cget("text"))
+        self.assertIsNone(self.hub.service)
 
     def test_unsupported_game_is_reported(self):
         exe = os.path.join(self.d, "games", "Mystery", "Gohousi.exe")

@@ -28,11 +28,13 @@ jobs:
           python-version: "3.13"
           cache: pip
       - name: 打包並驗證（含全部自動化檢查與打包後自我檢查）
-        run: python build.py
+        run: python build.py --app all
       - uses: actions/upload-artifact@v7
         with:
           name: MToolTranslator-windows
-          path: dist/MToolTranslator-*.zip
+          path: |
+            dist/MToolTranslator-*.zip
+            dist/TranslationCenter-*.zip
           if-no-files-found: error
       - name: 上傳到 GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')

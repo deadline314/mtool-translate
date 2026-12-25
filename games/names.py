@@ -93,6 +93,7 @@ def translate_consistently(store, people, lines, translate, log=print):
         if extra:
             words = [w for w in frequent_words(lines) if usable(w)]
         if any(n not in mapping for n in (*people, *words)):
+            log("階段 3/4：翻常見名詞" if extra else "階段 1/4：先翻人名")
             first = translate([*people, *words], store, log)
             if first.get("stopped"):
                 return first
@@ -104,6 +105,7 @@ def translate_consistently(store, people, lines, translate, log=print):
         mapping.update(terms)
         write_json_atomic(store, mapping)
         log(f"名詞 {len(terms):,} 個；叫法不一致、重翻 {len(old):,} 條")
+        log("階段 4/4：統一名詞叫法" if extra else "階段 2/4：翻整款文字")
         try:
             result = translate(lines, store, log, glossary=terms)
         finally:
